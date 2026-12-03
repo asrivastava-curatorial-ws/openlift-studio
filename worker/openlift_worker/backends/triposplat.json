@@ -1,0 +1,28 @@
+{
+  "id": "triposplat",
+  "title": "Image → Gaussian splat (TripoSplat)",
+  "summary": "Generates a 3D Gaussian splat (32k–262k splats) from a single photo. Feed-forward model, about 10 GB VRAM.",
+  "category": "generative",
+  "upstream": [
+    {"name": "TripoSplat", "url": "https://github.com/VAST-AI-Research/TripoSplat", "version": "d8db9e0 (2026-08-13)", "license": "MIT"}
+  ],
+  "license": "MIT",
+  "platforms": ["linux", "windows"],
+  "requires_gpu": true,
+  "min_vram_gb": 10,
+  "recommended_vram_gb": 12,
+  "python": "3.12",
+  "approx_install_gb": 4.5,
+  "steps": [
+    {"type": "torch", "title": "PyTorch 2.6.0 (CUDA 12.4)", "torch": "2.6.0", "torchvision": "0.21.0", "cuda": "cu124"},
+    {"type": "git", "title": "TripoSplat source (pinned)", "url": "https://github.com/VAST-AI-Research/TripoSplat.git",
+     "rev": "d8db9e018b413dd9c4a9fe22463781bf98e8e68d", "dest": "TripoSplat"},
+    {"type": "pip", "title": "TripoSplat dependencies", "packages": ["numpy>=1.26,<2.3", "safetensors==0.8.0", "pillow==12.3.0", "tqdm", "huggingface_hub>=0.34,<2"]}
+  ],
+  "models": [
+    {"id": "triposplat", "title": "TripoSplat weights (incl. DINOv3-H, Flux.2 VAE encoder, BiRefNet)", "repo": "VAST-AI/TripoSplat",
+     "allow_patterns": ["diffusion_models/triposplat_fp16.safetensors", "vae/triposplat_vae_decoder_fp16.safetensors", "vae/flux2-vae.safetensors", "clip_vision/dino_v3_vit_h.safetensors", "background_removal/birefnet.safetensors"],
+     "size_gb": 3.8, "license": "MIT"}
+  ],
+  "verify": "import sys, os, torch; sys.path.insert(0, os.environ['OPENLIFT_SRC'] + '/TripoSplat'); import triposplat; print('torch', torch.__version__, torch.cuda.is_available())"
+}

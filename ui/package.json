@@ -1,0 +1,26 @@
+{
+  "name": "openlift-studio-ui",
+  "private": true,
+  "version": "1.1.4",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource/jetbrains-mono": "^5.2.5",
+    "@sparkjsdev/spark": "2.4.0",
+    "@tauri-apps/api": "^2.5.0",
+    "@tauri-apps/plugin-dialog": "^2.2.2",
+    "@tauri-apps/plugin-opener": "^2.2.7",
+    "preact": "^10.26.9",
+    "three": "0.180.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.2",
+    "@types/three": "0.180.0",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

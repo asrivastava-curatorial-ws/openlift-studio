@@ -1,0 +1,33 @@
+{
+  "id": "cadrille",
+  "title": "Parametric CAD from shape (cadrille) — experimental",
+  "summary": "Writes editable CadQuery Python code that rebuilds a mechanical part from its mesh (plates, brackets, housings). Not suited to organic shapes.",
+  "category": "cad",
+  "upstream": [
+    {"name": "cadrille (ICLR 2026)", "url": "https://github.com/col14m/cadrille", "version": "d72acc6 (2026-09-01)", "license": "Apache-2.0"},
+    {"name": "Qwen2-VL-2B-Instruct (processor files)", "url": "https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct", "version": "", "license": "Apache-2.0"}
+  ],
+  "license": "Apache-2.0 code; CC BY-NC 4.0 weights",
+  "license_notes": "The cadrille weights are CC BY-NC 4.0: non-commercial use only.",
+  "non_commercial": true,
+  "platforms": ["linux", "windows"],
+  "requires_gpu": true,
+  "min_vram_gb": 6,
+  "recommended_vram_gb": 8,
+  "python": "3.10",
+  "approx_install_gb": 10,
+  "steps": [
+    {"type": "torch", "title": "PyTorch 2.6.0 (CUDA 12.4)", "torch": "2.6.0", "torchvision": "0.21.0", "cuda": "cu124"},
+    {"type": "git", "title": "cadrille source (pinned)", "url": "https://github.com/col14m/cadrille.git", "rev": "d72acc687273d31d62afe62eb9ded8b66b835321", "dest": "cadrille"},
+    {"type": "pip", "title": "cadrille dependencies (pins from its Dockerfile)",
+     "packages": ["setuptools>=69,<80", "transformers==4.50.3", "accelerate==0.34.2", "qwen-vl-utils==0.0.10", "tokenizers==0.21.0", "safetensors==0.8.0",
+                  "huggingface_hub>=0.30,<1.0", "einops==0.8.0", "numpy>=1.26,<2.3", "trimesh==5.2.2", "scipy>=1.11,<1.16", "pillow==12.3.0"]}
+  ],
+  "models": [
+    {"id": "cadrille-rl", "title": "cadrille RL fine-tuned weights", "repo": "maksimko123/cadrille-rl", "size_gb": 4.5, "license": "CC BY-NC 4.0",
+     "allow_patterns": ["*.json", "*.safetensors", "*.txt", "*.model"]},
+    {"id": "qwen2-vl-processor", "title": "Qwen2-VL-2B-Instruct tokenizer/processor files", "repo": "Qwen/Qwen2-VL-2B-Instruct",
+     "allow_patterns": ["*.json", "merges.txt", "vocab.json", "tokenizer*"], "size_gb": 0.02, "license": "Apache-2.0"}
+  ],
+  "verify": "import os, sys; sys.path.insert(0, os.environ['OPENLIFT_SRC'] + '/cadrille'); import torch, transformers; from cadrille import Cadrille; print('torch', torch.__version__, 'transformers', transformers.__version__)"
+}

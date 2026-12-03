@@ -1,0 +1,67 @@
+{
+  "id": "cad",
+  "title": "Mesh tools: CAD & game export (OpenCascade, xatlas, CoACD)",
+  "summary": "Scales, repairs and simplifies meshes; writes STL/OBJ and STEP (faceted, with colours) for CAD; builds game-ready GLB packages with LODs, collision hulls and baked textures for Godot, Unity and Unreal.",
+  "category": "cad",
+  "upstream": [
+    {
+      "name": "CadQuery",
+      "url": "https://github.com/CadQuery/cadquery",
+      "version": "2.5.2",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "OCP (OpenCascade bindings)",
+      "url": "https://github.com/CadQuery/OCP",
+      "version": "7.7.2",
+      "license": "Apache-2.0 / LGPL-2.1 (OCCT)"
+    },
+    {
+      "name": "trimesh",
+      "url": "https://github.com/mikedh/trimesh",
+      "version": "5.2.2",
+      "license": "MIT"
+    },
+    {
+      "name": "xatlas (UV unwrapping)",
+      "url": "https://github.com/mworchel/xatlas-python",
+      "version": "0.0.11",
+      "license": "MIT"
+    },
+    {
+      "name": "CoACD (convex decomposition)",
+      "url": "https://github.com/SarahWeiii/CoACD",
+      "version": "1.0.14",
+      "license": "MIT"
+    }
+  ],
+  "license": "Apache-2.0 / LGPL-2.1",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "python": "3.10",
+  "approx_install_gb": 0.9,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "CadQuery, OpenCascade, trimesh",
+      "packages": [
+        "cadquery==2.5.2",
+        "cadquery-ocp==7.7.2",
+        "trimesh==5.2.2",
+        "numpy>=1.26,<2.3",
+        "scipy>=1.11,<1.16",
+        "manifold3d==3.5.5",
+        "fast-simplification==0.2.0",
+        "networkx>=3.2,<4",
+        "pillow==12.3.0",
+        "xatlas==0.0.11",
+        "coacd==1.0.14"
+      ]
+    }
+  ],
+  "verify": "import cadquery, trimesh, OCP, xatlas, coacd; print('cadquery', cadquery.__version__, 'trimesh', trimesh.__version__)"
+}

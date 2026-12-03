@@ -1,0 +1,17 @@
+{
+  "id": "lichtfeld",
+  "title": "LichtFeld Studio (optional external engine)",
+  "summary": "Uses your own LichtFeld Studio build for splat training (headless). Point to the executable in Settings.",
+  "category": "reconstruction",
+  "upstream": [
+    {"name": "LichtFeld Studio", "url": "https://github.com/MrNeRF/LichtFeld-Studio", "version": "tested against fce11b2 (2026-12-02)", "license": "GPL-3.0"}
+  ],
+  "license": "GPL-3.0",
+  "platforms": ["linux", "windows"],
+  "requires_gpu": true,
+  "min_vram_gb": 8,
+  "python": "3.12",
+  "external": true,
+  "notes": ["Not downloaded by OpenLift: build it from source (free, GPL-3.0) or use the official binary, then set its path in Settings.",
+            "Runs: LichtFeld-Studio --headless -d <dataset> -o <out> --export ply --iter N --strategy mcmc|mrnf|igs+ --max-cap N"]
+}

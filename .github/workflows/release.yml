@@ -1,0 +1,100 @@
+# Tests on every push; on a v* tag, builds Linux (.deb, .AppImage) and Windows (.exe, .msi)
+# installers and attaches them to a draft GitHub release.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.32"
+      - name: Worker tests (unit, API, environments, downloads)
+        working-directory: worker
+        run: uv run --frozen --extra test --python 3.12 pytest -q --ignore=tests/test_integration.py tests
+      - name: Contract tests against the pinned upstream code
+        run: |
+          scripts/fetch_upstream.sh .upstream
+          cd worker && OPENLIFT_UPSTREAM=../.upstream uv run --frozen --extra test --python 3.12 pytest -q tests/test_contracts.py
+      - name: Every tool's pinned dependencies resolve (Linux + Windows)
+        run: python3 scripts/check_manifests.py --upstream .upstream
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Type-check and build the UI
+        working-directory: ui
+        run: npm ci && npm run build
+
+  bundle:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04          # oldest supported glibc/webkit for the .deb and AppImage
+            triple: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - os: windows-latest
+            triple: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libsoup-3.0-dev \
+            libayatana-appindicator3-dev patchelf file
+      - name: Bundled uv
+        shell: bash
+        run: scripts/fetch_uv.sh ${{ matrix.triple }}
+      - name: Node packages
+        shell: bash
+        run: |
+          npm --prefix ui ci
+          npm --prefix app ci
+      - name: Remove Python caches from the bundled sources
+        shell: bash
+        run: find worker adapters -name __pycache__ -type d -prune -exec rm -rf {} +
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: app
+          tauriScript: npx tauri
+          args: --bundles ${{ matrix.bundles }}
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          releaseName: OpenLift Studio ${{ github.ref_name }}
+          releaseBody: See CHANGELOG.md. Linux builds are tested; Windows builds compile in CI but the GPU tools are best supported on Linux.
+          releaseDraft: true
+          prerelease: false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openlift-studio-${{ matrix.triple }}
+          path: |
+            app/src-tauri/target/release/bundle/**/*.deb
+            app/src-tauri/target/release/bundle/**/*.rpm
+            app/src-tauri/target/release/bundle/**/*.AppImage
+            app/src-tauri/target/release/bundle/**/*.exe
+            app/src-tauri/target/release/bundle/**/*.msi
+          if-no-files-found: ignore

@@ -1,0 +1,41 @@
+{
+  "id": "unirig",
+  "title": "Auto-rigging (UniRig, by Tripo)",
+  "summary": "Predicts a skeleton and skinning weights for characters, creatures and articulated objects. Output imports into Godot, Unity, Unreal and Blender ready to animate.",
+  "category": "game",
+  "upstream": [
+    {"name": "UniRig (SIGGRAPH 2025, Tsinghua + Tripo)", "url": "https://github.com/VAST-AI-Research/UniRig", "version": "6793c66 (2026-06-04)", "license": "MIT"},
+    {"name": "Blender as a Python module (bpy 4.2 LTS)", "url": "https://pypi.org/project/bpy/", "version": "4.2.0", "license": "GPL-3.0"}
+  ],
+  "license": "MIT (code + weights); bpy GPL-3.0",
+  "platforms": ["linux"],
+  "requires_gpu": true,
+  "min_vram_gb": 8,
+  "recommended_vram_gb": 12,
+  "python": "3.11",
+  "approx_install_gb": 9,
+  "steps": [
+    {"type": "torch", "title": "PyTorch 2.5.1 (CUDA 12.4)", "torch": "2.5.1", "torchvision": "0.20.1", "cuda": "cu124"},
+    {"type": "git", "title": "UniRig source (pinned)", "url": "https://github.com/VAST-AI-Research/UniRig.git",
+     "rev": "6793c6640ff01c8fb389f3993434124bb43d2933", "dest": "UniRig"},
+    {"type": "pip", "title": "UniRig requirements (incl. Blender 4.2 bpy)",
+     "packages": ["setuptools>=69,<80", "transformers==4.51.3", "python-box", "einops", "omegaconf", "pytorch_lightning", "lightning", "addict", "timm",
+                  "fast-simplification==0.2.0", "bpy==4.2.0", "trimesh==5.2.2", "open3d==0.20.0", "pyrender", "huggingface_hub>=0.30,<1.0",
+                  "wandb", "numpy==1.26.4"]},
+    {"type": "pip", "title": "spconv (CUDA 12.4 build)", "when": {"torch_variant": ["cuda"]}, "packages": ["spconv-cu124==2.3.8"]},
+    {"type": "pip", "title": "torch_scatter / torch_cluster (PyG prebuilt)", "when": {"torch_variant": ["cuda"]},
+     "packages": ["torch_scatter", "torch_cluster"], "find_links": "https://data.pyg.org/whl/torch-2.5.0+cu124.html", "no_deps": true},
+    {"type": "pip", "title": "flash-attention 2.7.3 (prebuilt)", "when": {"platform": ["linux"], "torch_variant": ["cuda"]},
+     "packages": ["flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.3/flash_attn-2.7.3+cu12torch2.5cxx11abiFALSE-cp311-cp311-linux_x86_64.whl"],
+     "no_deps": true}
+  ],
+  "models": [
+    {"id": "unirig", "title": "UniRig skeleton + skinning checkpoints", "repo": "VAST-AI/UniRig",
+     "allow_patterns": ["skeleton/articulation-xl_quantization_256/model.ckpt", "skin/articulation-xl/model.ckpt"], "size_gb": 5.4, "license": "MIT"},
+    {"id": "opt350m-config", "title": "OPT-350M layout file (config.json only, no weights)", "repo": "facebook/opt-350m",
+     "allow_patterns": ["config.json"], "size_gb": 0.001, "license": "OPT-175B licence (only the config file is used)",
+     "description": "UniRig builds its skeleton transformer from this architecture description."}
+  ],
+  "verify": "import os, sys; sys.path.insert(0, os.environ['OPENLIFT_SRC'] + '/UniRig'); import torch, bpy, spconv, torch_scatter, flash_attn; print('torch', torch.__version__, torch.cuda.is_available(), 'blender', bpy.app.version_string)",
+  "notes": ["Needs an Ampere-or-newer NVIDIA GPU (flash-attention).", "Rigging quality is best for characters and animals in a T/A-pose."]
+}

@@ -1,0 +1,28 @@
+{
+  "id": "gsplat",
+  "title": "Gaussian splat trainer (gsplat)",
+  "summary": "Trains a photoreal Gaussian splat from solved photos, and can extract a mesh from it. Built-in default engine.",
+  "category": "reconstruction",
+  "upstream": [
+    {"name": "gsplat", "url": "https://github.com/nerfstudio-project/gsplat", "version": "1.5.3", "license": "Apache-2.0"},
+    {"name": "scikit-image (marching cubes)", "url": "https://github.com/scikit-image/scikit-image", "version": "0.25.2", "license": "BSD-3-Clause"}
+  ],
+  "license": "Apache-2.0",
+  "platforms": ["linux", "windows"],
+  "requires_gpu": true,
+  "min_vram_gb": 6,
+  "recommended_vram_gb": 12,
+  "python": "3.10",
+  "approx_install_gb": 6.5,
+  "steps": [
+    {"type": "torch", "title": "PyTorch 2.4.1 (CUDA 12.4)", "torch": "2.4.1", "torchvision": "0.19.1", "cuda": "cu124"},
+    {"type": "pip", "title": "gsplat 1.5.3 prebuilt CUDA kernels", "when": {"torch_variant": ["cuda"]},
+     "packages": ["gsplat==1.5.3+pt24cu124"], "index_url": "https://docs.gsplat.studio/whl/pt24cu124", "no_deps": true},
+    {"type": "pip", "title": "gsplat 1.5.3 (source, JIT kernels)", "when": {"torch_variant": ["cpu", "pypi"]},
+     "packages": ["gsplat==1.5.3"], "no_deps": true},
+    {"type": "pip", "title": "Training and meshing libraries",
+     "packages": ["setuptools>=69,<80", "packaging", "numpy>=1.26,<2.3", "ninja", "jaxtyping", "rich", "pycolmap==4.2.1", "scikit-image==0.25.2", "fast-simplification==0.2.0", "scipy>=1.11,<1.16", "pillow==12.3.0", "imageio==2.38.0", "trimesh==5.2.2", "tqdm"]}
+  ],
+  "verify": "import importlib, importlib.util, torch, gsplat, skimage, trimesh, scipy.spatial; from gsplat.strategy import DefaultStrategy, MCMCStrategy; prebuilt = importlib.util.find_spec('gsplat.csrc') is not None; prebuilt and importlib.import_module('gsplat.csrc'); kernels = importlib.import_module('gsplat.cuda._backend')._C if prebuilt else 'JIT'; assert kernels is not None, 'the gsplat CUDA kernels did not load'; print('torch', torch.__version__, 'cuda', torch.cuda.is_available()); print('gsplat', gsplat.__version__, 'kernels', 'prebuilt' if prebuilt else 'JIT')",
+  "notes": ["Uses the official prebuilt gsplat wheel, so no CUDA compiler is needed.", "setuptools is installed on purpose: gsplat loads its kernels through torch.utils.cpp_extension, which imports it, and PyTorch only declares it for Python 3.12+."]
+}

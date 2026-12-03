@@ -1,0 +1,287 @@
+{
+  "id": "trellis2",
+  "title": "Image → textured 3D mesh (TRELLIS.2)",
+  "summary": "Microsoft's 4B-parameter image-to-3D model: one photo in, a PBR-textured GLB mesh out. Linux only; compiles CUDA extensions once during install.",
+  "category": "generative",
+  "upstream": [
+    {
+      "name": "TRELLIS.2",
+      "url": "https://github.com/microsoft/TRELLIS.2",
+      "version": "75fbf01 (2026-06-05)",
+      "license": "MIT"
+    },
+    {
+      "name": "nvdiffrast",
+      "url": "https://github.com/NVlabs/nvdiffrast",
+      "version": "v0.4.0",
+      "license": "NVIDIA Source Code License"
+    },
+    {
+      "name": "CuMesh / FlexGEMM / nvdiffrec renderutils",
+      "url": "https://github.com/JeffreyXiang",
+      "version": "pinned commits",
+      "license": "MIT / NVIDIA"
+    }
+  ],
+  "license": "MIT (code + TRELLIS weights); DINOv3 licence for the image encoder",
+  "license_notes": "The DINOv3 encoder is gated on Hugging Face: accept Meta's licence once and add a Hugging Face token in Settings. nvdiffrast (used to bake textures) is under NVIDIA's Source Code License, which allows non-commercial use only; ask NVIDIA for a commercial licence.",
+  "non_commercial": true,
+  "platforms": [
+    "linux"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 12,
+  "recommended_vram_gb": 24,
+  "python": "3.10",
+  "approx_install_gb": 26,
+  "needs_cuda_toolkit": true,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.6.0 (CUDA 12.4)",
+      "torch": "2.6.0",
+      "torchvision": "0.21.0",
+      "cuda": "cu124"
+    },
+    {
+      "type": "git",
+      "title": "TRELLIS.2 source (pinned, with o-voxel submodules)",
+      "url": "https://github.com/microsoft/TRELLIS.2.git",
+      "rev": "75fbf0183001ed9876c8dbb35de6b68552ee08bd",
+      "dest": "TRELLIS.2",
+      "submodules": true
+    },
+    {
+      "type": "pip",
+      "title": "TRELLIS.2 Python dependencies (from setup.sh --basic)",
+      "packages": [
+        "setuptools>=69,<80",
+        "wheel",
+        "ninja",
+        "numpy>=1.26,<2.3",
+        "imageio==2.38.0",
+        "imageio-ffmpeg==0.8.2",
+        "tqdm",
+        "easydict",
+        "opencv-python-headless==5.1.0.95",
+        "trimesh==5.2.2",
+        "transformers==4.57.1",
+        "pandas",
+        "zstandard",
+        "kornia",
+        "timm",
+        "safetensors==0.8.0",
+        "plyfile==1.1.5",
+        "huggingface_hub>=0.34,<1.0",
+        "pillow==12.3.0",
+        "utils3d @ git+https://github.com/EasternJournalist/utils3d.git@9a4eb15e4021b67b12c460c7057d642626897ec8"
+      ]
+    },
+    {
+      "type": "pip",
+      "title": "flash-attention 2.7.3 (prebuilt, Ampere or newer)",
+      "when": {
+        "platform": [
+          "linux"
+        ],
+        "torch_variant": [
+          "cuda"
+        ],
+        "gpu_cc_min": 8.0
+      },
+      "packages": [
+        "flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.3/flash_attn-2.7.3+cu12torch2.6cxx11abiFALSE-cp310-cp310-linux_x86_64.whl"
+      ],
+      "no_deps": true
+    },
+    {
+      "type": "pip",
+      "title": "xformers attention (GPUs older than Ampere)",
+      "when": {
+        "torch_variant": [
+          "cuda"
+        ],
+        "gpu_cc_max": 8.0
+      },
+      "packages": [
+        "xformers==0.0.29.post3"
+      ],
+      "index_url": "@torch",
+      "cuda": "cu124",
+      "no_deps": true
+    },
+    {
+      "type": "cuda_toolkit",
+      "title": "CUDA 12.4 compiler (system nvcc or private pip toolkit)",
+      "version": "12.4",
+      "pip_packages": [
+        "nvidia-cuda-nvcc-cu12==12.4.131",
+        "nvidia-cuda-cccl-cu12==12.4.127",
+        "nvidia-cuda-runtime-cu12==12.4.127",
+        "nvidia-cublas-cu12==12.4.5.8",
+        "nvidia-cusparse-cu12==12.3.1.170",
+        "nvidia-cusolver-cu12==11.6.1.9",
+        "nvidia-curand-cu12==10.3.5.147"
+      ]
+    },
+    {
+      "type": "git",
+      "title": "nvdiffrast v0.4.0",
+      "url": "https://github.com/NVlabs/nvdiffrast.git",
+      "rev": "253ac4fcea7de5f396371124af597e6cc957bfae",
+      "dest": "ext/nvdiffrast"
+    },
+    {
+      "type": "pip_local",
+      "title": "Build nvdiffrast",
+      "path": "ext/nvdiffrast",
+      "no_build_isolation": true,
+      "needs_cuda_toolkit": true,
+      "timeout_s": 5400
+    },
+    {
+      "type": "git",
+      "title": "nvdiffrec renderutils",
+      "url": "https://github.com/JeffreyXiang/nvdiffrec.git",
+      "rev": "b296927cc7fd01c2ac1087c8065c4d7248f72da4",
+      "dest": "ext/nvdiffrec"
+    },
+    {
+      "type": "pip_local",
+      "title": "Build nvdiffrec renderutils",
+      "path": "ext/nvdiffrec",
+      "no_build_isolation": true,
+      "needs_cuda_toolkit": true,
+      "timeout_s": 5400
+    },
+    {
+      "type": "git",
+      "title": "CuMesh",
+      "url": "https://github.com/JeffreyXiang/CuMesh.git",
+      "rev": "12289e1062f0603f2f0d0771b02e1395d247f26f",
+      "dest": "ext/CuMesh",
+      "submodules": true
+    },
+    {
+      "type": "pip_local",
+      "title": "Build CuMesh",
+      "path": "ext/CuMesh",
+      "no_build_isolation": true,
+      "needs_cuda_toolkit": true,
+      "timeout_s": 7200
+    },
+    {
+      "type": "git",
+      "title": "FlexGEMM",
+      "url": "https://github.com/JeffreyXiang/FlexGEMM.git",
+      "rev": "6dd94a859c26ee8246888502eada3dd8ad85532e",
+      "dest": "ext/FlexGEMM",
+      "submodules": true
+    },
+    {
+      "type": "pip_local",
+      "title": "Build FlexGEMM",
+      "path": "ext/FlexGEMM",
+      "no_build_isolation": true,
+      "needs_cuda_toolkit": true,
+      "timeout_s": 7200
+    },
+    {
+      "type": "pip_local",
+      "title": "Build o-voxel (from TRELLIS.2)",
+      "path": "TRELLIS.2/o-voxel",
+      "no_build_isolation": true,
+      "needs_cuda_toolkit": true,
+      "timeout_s": 7200
+    }
+  ],
+  "models": [
+    {
+      "id": "trellis2-4b",
+      "title": "TRELLIS.2-4B (flow models + decoders)",
+      "repo": "microsoft/TRELLIS.2-4B",
+      "allow_patterns": [
+        "pipeline.json",
+        "ckpts/shape_dec_*",
+        "ckpts/tex_dec_*",
+        "ckpts/slat_flow_*",
+        "ckpts/ss_flow_*"
+      ],
+      "size_gb": 14.8,
+      "license": "MIT"
+    },
+    {
+      "id": "trellis-ss-decoder",
+      "title": "TRELLIS sparse-structure decoder",
+      "repo": "microsoft/TRELLIS-image-large",
+      "allow_patterns": [
+        "ckpts/ss_dec_conv3d_16l8_fp16.json",
+        "ckpts/ss_dec_conv3d_16l8_fp16.safetensors"
+      ],
+      "size_gb": 0.15,
+      "license": "MIT"
+    },
+    {
+      "id": "dinov3-vitl16",
+      "title": "DINOv3 ViT-L/16 image encoder (gated)",
+      "repo": "facebook/dinov3-vitl16-pretrain-lvd1689m",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors"
+      ],
+      "size_gb": 1.2,
+      "license": "DINOv3 License",
+      "gated": true,
+      "accept_url": "https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m"
+    },
+    {
+      "id": "birefnet",
+      "title": "BiRefNet background remover (open)",
+      "repo": "ZhengPeng7/BiRefNet",
+      "allow_patterns": [
+        "*.json",
+        "*.py",
+        "*.safetensors"
+      ],
+      "size_gb": 0.9,
+      "license": "MIT"
+    },
+    {
+      "id": "rmbg2",
+      "title": "BRIA RMBG-2.0 background remover (gated, non-commercial)",
+      "repo": "briaai/RMBG-2.0",
+      "allow_patterns": [
+        "*.json",
+        "*.py",
+        "*.safetensors"
+      ],
+      "size_gb": 0.9,
+      "license": "CC BY-NC 4.0",
+      "gated": true,
+      "accept_url": "https://huggingface.co/briaai/RMBG-2.0",
+      "required": false,
+      "default": false,
+      "description": "TRELLIS.2's default matting model. OpenLift uses the open BiRefNet weights unless you pick this one."
+    },
+    {
+      "id": "trellis2-texturing",
+      "title": "TRELLIS.2 texturing extras (shape encoder)",
+      "repo": "microsoft/TRELLIS.2-4B",
+      "allow_patterns": [
+        "texturing_pipeline.json",
+        "ckpts/shape_enc_*"
+      ],
+      "size_gb": 0.71,
+      "license": "MIT",
+      "required": false,
+      "default": false,
+      "description": "Needed to paint PBR textures onto meshes from other tools (e.g. TripoSG)."
+    }
+  ],
+  "top_up": ["einops==0.8.2"],
+  "verify": "import os, sys; sys.path.insert(0, os.environ['OPENLIFT_SRC'] + '/TRELLIS.2'); import torch, o_voxel, cumesh, flex_gemm, nvdiffrast.torch; print('torch', torch.__version__, torch.cuda.is_available())",
+  "notes": [
+    "Officially tested on 24 GB GPUs. On 12–16 GB use the 512 resolution; OpenLift enables TRELLIS.2's low-VRAM mode.",
+    "Compiling the five CUDA extensions takes 20–60 minutes once."
+  ]
+}

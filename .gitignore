@@ -1,0 +1,19 @@
+# build outputs
+ui/dist/
+ui/node_modules/
+app/node_modules/
+app/src-tauri/target/
+app/src-tauri/gen/
+app/src-tauri/binaries/
+# python
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+worker/.venv/
+.pytest_cache/
+# upstream checkouts for contract tests (scripts/fetch_upstream.sh)
+.upstream/
+# local test output
+/tmp/
+*.log

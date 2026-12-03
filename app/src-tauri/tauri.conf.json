@@ -1,0 +1,102 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OpenLift Studio",
+  "mainBinaryName": "openlift-studio",
+  "version": "1.1.4",
+  "identifier": "io.github.asrivastava-curatorial-ws.openlift-studio",
+  "build": {
+    "frontendDist": "../../ui/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm --prefix ../ui run dev",
+    "beforeBuildCommand": "npm --prefix ../ui run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "OpenLift Studio",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1100,
+        "minHeight": 680,
+        "center": true,
+        "backgroundColor": "#0d1117",
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": {
+        "default-src": "'self' ipc: http://ipc.localhost",
+        "connect-src": "'self' ipc: http://ipc.localhost http://127.0.0.1:* data: blob:",
+        "img-src": "'self' data: blob: http://127.0.0.1:*",
+        "media-src": "'self' blob: http://127.0.0.1:*",
+        "style-src": "'self' 'unsafe-inline'",
+        "font-src": "'self' data:",
+        "script-src": "'self' 'wasm-unsafe-eval'",
+        "worker-src": "'self' blob: data:",
+        "object-src": "'none'",
+        "base-uri": "'self'",
+        "form-action": "'none'"
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "publisher": "Abhisht Srivastava",
+    "copyright": "© 2026 Abhisht Srivastava. GPL-3.0-or-later.",
+    "category": "GraphicsAndDesign",
+    "shortDescription": "Photos, video and images to Gaussian splats, 4D splats, meshes, stereo video, CAD and game assets",
+    "longDescription": "OpenLift Studio turns photos, video and single images into Gaussian splats, 4D splats, textured meshes, stereo VR video, CAD files and game-ready assets on your own NVIDIA GPU. It runs open-source research projects (gsplat, COLMAP, TRELLIS.2, TripoSG, TripoSplat, UniRig, iw3, 4DGaussians, cadrille) unmodified, each in its own environment, and works offline once the tools you choose are installed.",
+    "homepage": "https://github.com/asrivastava-curatorial-ws/openlift-studio",
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../../LICENSE",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/openlift-uv"
+    ],
+    "resources": {
+      "../../worker/openlift_worker/": "worker/openlift_worker/",
+      "../../worker/requirements-core.txt": "worker/requirements-core.txt",
+      "../../adapters/": "adapters/",
+      "../../LICENSE": "LICENSE",
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
+    "linux": {
+      "deb": {
+        "section": "graphics",
+        "recommends": [
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-libav",
+          "build-essential"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": true
+      },
+      "rpm": {
+        "recommends": [
+          "gstreamer1-plugins-good",
+          "gcc-c++"
+        ]
+      }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false
+      }
+    }
+  }
+}

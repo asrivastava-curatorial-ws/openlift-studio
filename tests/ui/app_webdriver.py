@@ -1,0 +1,219 @@
+"""Drive the installed desktop app (Linux, WebKitGTK) through tauri-driver.
+
+    cargo install tauri-driver --locked          # once
+    sudo apt install webkit2gtk-driver xvfb      # WebKitWebDriver + a virtual display
+    OPENLIFT_DATA_DIR=/tmp/ol-app xvfb-run -a python tests/ui/app_webdriver.py /usr/bin/openlift-studio
+
+Checks the real packaged app end to end: first-start bootstrap of the private worker runtime with
+the bundled uv, worker start and token hand-over, every page, the viewer drawing a splat with Spark
+inside WebKitGTK (CSP, workers and WebAssembly allowed), and a clean shutdown of the worker.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import os
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from PIL import Image
+from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.options import ArgOptions
+from selenium.webdriver.support.ui import WebDriverWait
+
+APP = sys.argv[1] if len(sys.argv) > 1 else "/usr/bin/openlift-studio"
+SHOTS = Path(os.environ.get("OPENLIFT_UI_SHOTS", "/tmp/app-shots"))
+SHOTS.mkdir(parents=True, exist_ok=True)
+results: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((name, ok, detail))
+    print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""), flush=True)
+
+
+def shot(d, name: str) -> Image.Image:
+    png = d.get_screenshot_as_png()
+    (SHOTS / f"{name}.png").write_bytes(png)
+    return Image.open(io.BytesIO(png)).convert("L")
+
+
+def spread(img: Image.Image) -> float:
+    return statistics.pstdev(img.resize((160, 100)).getdata())
+
+
+def worker_call(d, method: str, path: str, body: dict | None = None):
+    """Call the app's own worker from inside the webview (same URL + token the UI uses)."""
+    return d.execute_async_script("""
+        const [method, path, body, done] = arguments;
+        (async () => {
+          try {
+            const st = await window.__TAURI_INTERNALS__.invoke('worker_status');
+            const r = await fetch(st.url + path, {method, headers: {'X-OpenLift-Token': st.token,
+              'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
+            done({status: r.status, json: await r.json()});
+          } catch (e) { done({status: 0, json: {detail: String(e)}}); }
+        })();
+    """, method, path, body)
+
+
+def storage_roundtrip(d, nav, target: str) -> None:
+    start = worker_call(d, "GET", "/api/storage")["json"]
+    default = start["default"]
+    nav("Settings")
+    WebDriverWait(d, 20).until(lambda x: default in x.execute_script("return document.querySelector('.content').innerText"))
+    shot(d, "a05-settings-storage")
+    check("settings shows the storage folder and its usage", start["usage"]["envs"] > 0,
+          f"{default}: envs {start['usage']['envs'] / 1e9:.2f} GB")
+    r = worker_call(d, "POST", "/api/storage/change", {"path": target, "mode": "move", "include_jobs": True})
+    check("storage move accepted", r["status"] == 200, str(r["json"])[:200])
+
+    def done(path):
+        st = worker_call(d, "GET", "/api/storage?sizes=false")["json"]
+        return st["path"] == path and not st.get("busy")
+    WebDriverWait(d, 900, poll_frequency=2).until(lambda _x: done(target))
+    jobs = worker_call(d, "GET", "/api/jobs")["json"]
+    mv = sorted((j for j in jobs if j["kind"] == "maintenance"), key=lambda j: j["created"])[-1]
+    check("storage moved by the packaged worker; all tools pass their check",
+          mv["status"] == "succeeded" and not mv["warnings"], f"{mv['status']} {mv['warnings']}")
+    WebDriverWait(d, 20).until(lambda x: target in x.execute_script("return document.querySelector('.content').innerText"))
+    shot(d, "a06-settings-moved")
+    check("settings page follows the move (live event)", True)
+    backends = {b["id"]: b["status"]["state"] for b in worker_call(d, "GET", "/api/backends")["json"]}
+    installed = [k for k, v in backends.items() if v == "installed"]
+    check("installed tools are still installed in the new place", bool(installed), ", ".join(installed))
+    mesh = os.environ.get("OPENLIFT_APP_TEST_MESH")
+    if mesh and "cad" in installed:
+        r = worker_call(d, "POST", "/api/jobs", {"pipeline": "mesh_to_cad", "inputs": {"mesh": mesh},
+                                                "params": {"target_size_mm": 250}})
+        jid = r["json"].get("id")
+        WebDriverWait(d, 600, poll_frequency=2).until(
+            lambda _x: worker_call(d, "GET", f"/api/jobs/{jid}")["json"]["status"] in ("succeeded", "failed", "cancelled"))
+        j = worker_call(d, "GET", f"/api/jobs/{jid}")["json"]
+        step = next((a["path"] for a in j["artifacts"] if a["path"].endswith(".step")), "")
+        check("a job runs from the moved tools and saves into the new folder",
+              j["status"] == "succeeded" and step.startswith(target), f"{j['status']} {step}")
+    r = worker_call(d, "POST", "/api/storage/change", {"path": default, "mode": "move", "include_jobs": True})
+    WebDriverWait(d, 900, poll_frequency=2).until(lambda _x: done(default))
+    check("storage moved back to the default folder", not Path(target).exists(), default)
+
+
+def main() -> int:
+    driver_bin = shutil.which("tauri-driver") or str(Path.home() / ".cargo/bin/tauri-driver")
+    td = subprocess.Popen([driver_bin, "--port", "4444"], stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    time.sleep(2)
+    d = None
+    try:
+        opts = ArgOptions()
+        opts.set_capability("browserName", "wry")
+        opts.set_capability("tauri:options", {"application": APP})
+        t0 = time.time()
+        d = webdriver.Remote(command_executor="http://127.0.0.1:4444", options=opts)
+        d.set_window_size(1440, 900)
+        wait = WebDriverWait(d, 600, poll_frequency=1)
+
+        # first start: bootstrap screen, then the shell once the worker is up
+        try:
+            WebDriverWait(d, 30).until(lambda x: x.find_elements(By.CSS_SELECTOR, ".boot, .sidebar"))
+            if d.find_elements(By.CSS_SELECTOR, ".boot"):
+                shot(d, "a01-boot")
+        except WebDriverException:
+            pass
+        wait.until(lambda x: x.find_elements(By.CSS_SELECTOR, ".sidebar") or x.find_elements(By.CSS_SELECTOR, ".boot .callout.err"))
+        err = d.find_elements(By.CSS_SELECTOR, ".boot .callout.err")
+        check("worker runtime bootstraps and starts", not err, err[0].text if err else f"{time.time() - t0:.0f}s")
+        if err:
+            shot(d, "a01-boot-error")
+            return 1
+        footer = lambda x: x.execute_script("return document.querySelector('.sidebar .footer').innerText")  # noqa: E731
+        WebDriverWait(d, 30).until(lambda x: "worker connected" in footer(x))
+        check("UI connected to the worker (events stream)", True)
+        cards = len(d.find_elements(By.CSS_SELECTOR, ".pipe-card"))
+        check("create page lists all tools", cards == 10, f"{cards}")
+        shot(d, "a02-create")
+
+        def nav(label: str):
+            for n in d.find_elements(By.CSS_SELECTOR, ".sidebar .nav"):
+                if n.text.strip() == label:
+                    n.click()
+                    time.sleep(0.8)
+                    return
+            raise AssertionError(label)
+
+        nav("Models")
+        n = len(d.find_elements(By.CSS_SELECTOR, ".content .card"))
+        check("models page lists tools", n >= 12, f"{n}")
+        shot(d, "a03-models")
+        nav("Settings")
+        check("settings page shows this computer", "Data folder" in d.find_element(By.CSS_SELECTOR, ".content").text)
+        nav("About")
+        check("about page", "OpenLift Studio" in d.find_element(By.CSS_SELECTOR, ".content").text)
+
+        # viewer: the first splat result of a demo job, if the data folder has one
+        nav("Jobs")
+        # WebKitWebDriver's element text skips ellipsis-clipped spans, so match on innerText
+        text = lambda el: d.execute_script("return arguments[0].innerText", el)  # noqa: E731
+        items = [e for e in d.find_elements(By.CSS_SELECTOR, ".job-item") if "Gaussian splat" in text(e)]
+        if items:
+            items[0].click()
+            time.sleep(1)
+            btn = [a for a in d.find_elements(By.CSS_SELECTOR, ".artifact") if "Gaussian splat (" in text(a)]
+            btn[0].find_element(By.XPATH, ".//button[contains(., 'View')]").click()
+            WebDriverWait(d, 120).until(lambda x: x.find_elements(By.CSS_SELECTOR, ".viewer .hud .badge")
+                                        or x.find_elements(By.CSS_SELECTOR, ".viewer .callout.err"))
+            time.sleep(4)
+            img = shot(d, "a04-viewer-splat")
+            errs = d.find_elements(By.CSS_SELECTOR, ".viewer .callout.err")
+            check("splat viewer works in the desktop webview", not errs and spread(img) > 6,
+                  errs[0].text if errs else f"std {spread(img):.1f}")
+        else:
+            print("(no demo jobs in the data folder: viewer check skipped)")
+
+        # optional: move the storage folder from inside the desktop app and back
+        target = os.environ.get("OPENLIFT_APP_STORAGE_TEST")
+        if target:
+            storage_roundtrip(d, nav, target)
+        return 0
+    except Exception as e:  # noqa: BLE001 — report, then clean up below
+        check("app test ran to the end", False, f"{type(e).__name__}: {str(e).strip()[:300]}")
+        if d is not None:
+            try:
+                shot(d, "zz-failure")
+            except WebDriverException:
+                pass
+        return 1
+    finally:
+        if d is not None:
+            try:
+                d.quit()
+            except WebDriverException:
+                pass
+        td.send_signal(signal.SIGTERM)
+        td.wait(timeout=10)
+        # an AppImage launcher may leave the real app running after WebDriver kills the launcher:
+        # end it the way a desktop session would (SIGTERM), then expect the worker to follow
+        for pid in subprocess.run(["pgrep", "-x", "openlift-studio"], capture_output=True, text=True).stdout.split():
+            os.kill(int(pid), signal.SIGTERM)
+        data = os.environ.get("OPENLIFT_DATA_DIR") or str(Path.home() / ".local/share/openlift-studio")
+        for _ in range(20):  # the worker notices the app is gone (stdin EOF / parent watch) within seconds
+            time.sleep(0.5)
+            left = subprocess.run(["pgrep", "-f", f"openlift_worker.*--data-dir {data}"], capture_output=True, text=True).stdout.split()
+            if not left:
+                break
+        check("worker exits with the app", not left, " ".join(left))
+        failed = [r for r in results if not r[1]]
+        print(f"\n{len(results) - len(failed)}/{len(results)} checks passed; screenshots in {SHOTS}")
+        if failed:
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

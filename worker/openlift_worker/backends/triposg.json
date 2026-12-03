@@ -1,0 +1,41 @@
+{
+  "id": "triposg",
+  "title": "Image → detailed mesh (TripoSG, by Tripo)",
+  "summary": "Tripo's open-source 1.5B shape model: sharp, high-detail geometry from one image. Great for 3D printing and CAD; add colour with the TRELLIS.2 texturer.",
+  "category": "generative",
+  "upstream": [
+    {"name": "TripoSG (VAST / Tripo)", "url": "https://github.com/VAST-AI-Research/TripoSG", "version": "fc5c409 (2025-04-18)", "license": "MIT"},
+    {"name": "diso (iso-surface extraction)", "url": "https://github.com/SarahWeiii/diso", "version": "0.1.4", "license": "Apache-2.0"},
+    {"name": "BRIA RMBG-1.4 (background removal)", "url": "https://huggingface.co/briaai/RMBG-1.4", "version": "", "license": "bria-rmbg-1.4 (non-commercial)"}
+  ],
+  "license": "MIT (code + TripoSG weights); RMBG-1.4 non-commercial",
+  "license_notes": "Background removal uses BRIA RMBG-1.4 (non-commercial licence), as in TripoSG's own scripts. For commercial work, give it images that already have a transparent background: RMBG is then skipped.",
+  "non_commercial": true,
+  "platforms": ["linux"],
+  "requires_gpu": true,
+  "min_vram_gb": 8,
+  "recommended_vram_gb": 12,
+  "python": "3.10",
+  "approx_install_gb": 6,
+  "needs_cuda_toolkit": true,
+  "steps": [
+    {"type": "torch", "title": "PyTorch 2.6.0 (CUDA 12.4)", "torch": "2.6.0", "torchvision": "0.21.0", "cuda": "cu124"},
+    {"type": "git", "title": "TripoSG source (pinned)", "url": "https://github.com/VAST-AI-Research/TripoSG.git",
+     "rev": "fc5c40990181e2a756c4e0b1c2f4d6b5202faf8c", "dest": "TripoSG"},
+    {"type": "pip", "title": "TripoSG requirements",
+     "packages": ["setuptools>=69,<80", "wheel", "ninja", "diffusers==0.32.2", "transformers==4.49.0", "einops", "huggingface_hub>=0.30,<1.0",
+                  "opencv-python-headless==4.11.0.86", "trimesh==5.2.2", "omegaconf", "scikit-image==0.25.2", "numpy==1.26.4", "peft==0.14.0",
+                  "jaxtyping", "typeguard", "pymeshlab==2025.7.post1", "pillow==12.3.0"]},
+    {"type": "cuda_toolkit", "title": "CUDA 12.4 compiler (system nvcc or private pip toolkit)", "version": "12.4",
+     "pip_packages": ["nvidia-cuda-nvcc-cu12==12.4.131", "nvidia-cuda-cccl-cu12==12.4.127", "nvidia-cuda-runtime-cu12==12.4.127"]},
+    {"type": "pip", "title": "Build diso (differentiable iso-surface)", "packages": ["diso==0.1.4"], "no_build_isolation": true,
+     "needs_cuda_toolkit": true, "timeout_s": 3600}
+  ],
+  "models": [
+    {"id": "triposg", "title": "TripoSG 1.5B weights", "repo": "VAST-AI/TripoSG", "size_gb": 3.2, "license": "MIT"},
+    {"id": "rmbg14", "title": "RMBG-1.4 background remover", "repo": "briaai/RMBG-1.4",
+     "allow_patterns": ["*.json", "*.py", "*.safetensors", "*.pth"], "size_gb": 0.18, "license": "bria-rmbg-1.4 (non-commercial)"}
+  ],
+  "verify": "import os, sys; sys.path.insert(0, os.environ['OPENLIFT_SRC'] + '/TripoSG'); import torch, diso; from triposg.pipelines.pipeline_triposg import TripoSGPipeline; print('torch', torch.__version__, torch.cuda.is_available())",
+  "notes": ["Produces geometry only; enable ‘Texture with TRELLIS.2’ for PBR colour (needs the TRELLIS.2 backend)."]
+}

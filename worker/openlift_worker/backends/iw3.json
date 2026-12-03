@@ -1,0 +1,34 @@
+{
+  "id": "iw3",
+  "title": "2D → stereo 3D video (iw3)",
+  "summary": "Converts ordinary videos and photos into side-by-side 3D (Full/Half SBS, VR180, anaglyph) for VR headsets like the Quest, using monocular depth.",
+  "category": "stereo",
+  "upstream": [
+    {"name": "nunif / iw3", "url": "https://github.com/nagadomi/nunif", "version": "210578f (2026-11-26)", "license": "MIT"},
+    {"name": "Depth Anything V2 Small / Video Depth Anything Small", "url": "https://github.com/DepthAnything", "version": "", "license": "Apache-2.0"}
+  ],
+  "license": "MIT",
+  "license_notes": "Depth model licences differ: the Small models are Apache-2.0; ZoeDepth is MIT.",
+  "platforms": ["linux", "windows"],
+  "requires_gpu": true,
+  "min_vram_gb": 4,
+  "recommended_vram_gb": 8,
+  "python": "3.12",
+  "approx_install_gb": 6,
+  "steps": [
+    {"type": "torch", "title": "PyTorch 2.6.0 (CUDA 12.4)", "torch": "2.6.0", "torchvision": "0.21.0", "cuda": "cu124"},
+    {"type": "git", "title": "nunif/iw3 source (pinned)", "url": "https://github.com/nagadomi/nunif.git", "rev": "210578f122559672cd28f97b718f67cb883ed753", "dest": "nunif"},
+    {"type": "pip", "title": "iw3 requirements", "packages": ["-r", "{src}/nunif/requirements.txt", "numpy>=1.26,<2.3", "opencv-python-headless==5.1.0.95"]}
+  ],
+  "models": [
+    {"id": "iw3-stereo", "title": "iw3 stereo warping models (row_flow v3)", "kind": "adapter", "adapter": "iw3_prefetch",
+     "adapter_args": {"stereo_methods": ["row_flow_v3", "row_flow_v3_sym"]}, "size_gb": 0.01, "license": "MIT"},
+    {"id": "iw3-any-v2-s", "title": "Depth Anything V2 Small", "kind": "adapter", "adapter": "iw3_prefetch",
+     "adapter_args": {"depth_models": ["Any_V2_S"]}, "size_gb": 0.1, "license": "Apache-2.0"},
+    {"id": "iw3-vda-s", "title": "Video Depth Anything Small (flicker-free video depth)", "kind": "adapter", "adapter": "iw3_prefetch",
+     "adapter_args": {"depth_models": ["VDA_S"]}, "size_gb": 0.12, "license": "Apache-2.0"},
+    {"id": "iw3-zoed-n", "title": "ZoeDepth N (indoor-tuned, larger)", "kind": "adapter", "adapter": "iw3_prefetch",
+     "adapter_args": {"depth_models": ["ZoeD_N"]}, "size_gb": 1.4, "license": "MIT", "required": false, "default": false}
+  ],
+  "verify": "import os, sys; sys.path.insert(0, os.environ['OPENLIFT_SRC'] + '/nunif'); import torch, iw3.utils; print('torch', torch.__version__, torch.cuda.is_available())"
+}
