@@ -24,7 +24,11 @@ nothing leaves your computer.
 | Auto-rig a character (Tripo) | a character mesh | skinned skeleton (GLB/FBX) | [UniRig](https://github.com/VAST-AI-Research/UniRig) | 8 GB+ (Linux) |
 
 Everything also has a viewer: splats (with the input photos' viewpoints), 4D playback, meshes with
-LOD / collision / skeleton toggles, point clouds, stereo video, images and generated code.
+LOD / collision / skeleton toggles, point clouds, stereo video, images and generated code. It opens
+files from anywhere, not only OpenLift's results: `.glb .gltf .obj`(+`.mtl` and textures) `.stl .ply
+.fbx .dae .3mf .vrm`, Draco/meshopt/KTX2-compressed glTF, splats (`.ply .splat .spz .ksplat .sog`),
+CAD (`.step .iges .brep`, with colours) and `.usdz .usd .blend .abc` (the last two groups are
+converted once in the CAD and Blender tools' environments, so those tools must be installed).
 
 | | |
 |---|---|
@@ -63,15 +67,15 @@ Download the latest release from the
 
 ```bash
 # Debian/Ubuntu
-wget https://github.com/asrivastava-curatorial-ws/openlift-studio/releases/download/v1.1.4/OpenLift.Studio_1.1.4_amd64.deb
-sudo apt install ./OpenLift.Studio_1.1.4_amd64.deb
+wget https://github.com/asrivastava-curatorial-ws/openlift-studio/releases/download/v1.2.0/OpenLift.Studio_1.2.0_amd64.deb
+sudo apt install ./OpenLift.Studio_1.2.0_amd64.deb
 
 # any Linux (AppImage)
-wget https://github.com/asrivastava-curatorial-ws/openlift-studio/releases/download/v1.1.4/OpenLift.Studio_1.1.4_amd64.AppImage
-chmod +x OpenLift.Studio_1.1.4_amd64.AppImage && ./OpenLift.Studio_1.1.4_amd64.AppImage
+wget https://github.com/asrivastava-curatorial-ws/openlift-studio/releases/download/v1.2.0/OpenLift.Studio_1.2.0_amd64.AppImage
+chmod +x OpenLift.Studio_1.2.0_amd64.AppImage && ./OpenLift.Studio_1.2.0_amd64.AppImage
 ```
 
-On Windows run `OpenLift.Studio_1.1.4_x64-setup.exe` (per-user install, no admin rights).
+On Windows run `OpenLift.Studio_1.2.0_x64-setup.exe` (per-user install, no admin rights).
 To remove the Debian package later: `sudo apt remove open-lift-studio` (your data folder stays).
 
 On first start OpenLift prepares its private worker runtime (Python 3.12 and a few packages, about
@@ -115,7 +119,11 @@ openlift storage --move-to /mnt/data/openlift      # move everything there
    shown in the file manager, or sent on to another tool ("Use in… CAD files / Game-ready asset /
    Auto-rig / Parametric CAD").
 3. **Viewer** — orbit, pan, zoom; switch the up-axis, step through the input photos' viewpoints of a
-   splat, play 4D sequences, show LODs, collision hulls and skeletons, save screenshots.
+   splat, play 4D sequences, show LODs, collision hulls and skeletons, save screenshots. **Open file…**
+   shows files made with other software too.
+4. **Models** — install tools and download their weights. The link button next to a weight file sets
+   where it downloads from (another Hugging Face repository, revision or mirror server, e.g. when a
+   repository has moved), or takes files you downloaded yourself (**Use files from a folder…**).
 
 Tips for captures: walk around the subject with 60–80 % overlap between photos, keep exposure fixed,
 avoid motion blur. A 30–60 s video works too; OpenLift picks the sharpest frames. Photos carry no
@@ -198,6 +206,8 @@ OPENLIFT_UPSTREAM=../.upstream uv run --frozen --extra test pytest -q tests/test
   coloured STEP, Unity package with baked textures, FBX/USDZ via Blender, and iw3 stereo video.
 - **UI tests** (`tests/ui/ui_smoke.py`) drive the real UI in Chrome: every page, every viewer mode
   (WebGL output is checked), settings round-trip, and a CAD job started from the UI.
+  `tests/ui/viewer_formats.py` opens CAD, USD/Blender, FBX, Collada, 3MF, OBJ+MTL and glTF files made
+  elsewhere and exercises the Models page's source dialog.
 - **Storage tests** (`tests/test_storage.py`, `tests/ui/storage_ui.py`) move real uv environments,
   weights, caches and results to another folder (by copy and by rename) and back, check rollback,
   cancel, an unplugged drive, starting fresh and reusing a storage folder at a new mount point,
@@ -215,6 +225,10 @@ OPENLIFT_UPSTREAM=../.upstream uv run --frozen --extra test pytest -q tests/test
   12.4+ (see Requirements); Settings → *Parallel compile jobs* = 1 helps on low RAM.
 - **"Gated" download error** — accept the model's licence on Hugging Face with the account whose
   token is in Settings.
+- **A weight download fails (repository moved, site blocked)** — Models → the link button next to it:
+  enter another repository or a mirror server, or download the files yourself (browser, `git lfs`,
+  `hf download <repo> --local-dir <folder>`) and choose **Use files from a folder…**. The tools still
+  find them under the original name.
 - **Out of GPU memory** — use the 512 resolution (TRELLIS.2), fewer Gaussians (TripoSplat), the
   *preview* quality, or close other GPU apps (ComfyUI, games).
 - **"The storage folder … is not available"** — the drive holding your tools and weights is not

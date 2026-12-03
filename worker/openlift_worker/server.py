@@ -27,14 +27,16 @@ from .events import EventBus
 from . import storage
 from .jobs import Engine, StepError
 from .manifest import BackendManifest, load_manifests
-from .models import ModelManager
+from .models import ModelError, ModelManager
 from .paths import AppPaths
+from .preview import PreviewError, PreviewService
+from .settings import ModelSource
 from .pipelines import CATALOG, MESH_EXT, IMAGE_EXT, VIDEO_EXT, classify
 from .settings import SettingsStore
 
 SERVABLE_EXT = set(MESH_EXT + IMAGE_EXT + VIDEO_EXT) | {
     ".splat", ".spz", ".ksplat", ".sog", ".bin", ".mtl", ".json", ".py", ".step", ".stp", ".txt", ".log",
-    ".csv", ".gif", ".svg"}
+    ".csv", ".gif", ".svg", ".dae", ".3mf", ".ktx2", ".tga", ".md"}
 
 
 @dataclass
@@ -48,6 +50,7 @@ class Context:
     bus: EventBus
     token: str
     adapters_dir: Path
+    previews: PreviewService | None = None
 
 
 def build_context(data_dir: Path, adapters_dir: Path, token: str, uv: str | None = None,
@@ -72,7 +75,8 @@ def build_context(data_dir: Path, adapters_dir: Path, token: str, uv: str | None
     engine = Engine(paths, store, envs, models, manifests, adapters_dir, bus, pipelines=CATALOG)
     if start_engine:
         engine.start()
-    return Context(paths, store, envs, models, engine, manifests, bus, token, adapters_dir)
+    previews = PreviewService(paths, envs, manifests, adapters_dir)
+    return Context(paths, store, envs, models, engine, manifests, bus, token, adapters_dir, previews)
 
 
 def vram_fit(m: BackendManifest, gpus: list[system.GPU], gpu_index: int) -> dict:
@@ -157,6 +161,7 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
     @app.put("/api/settings", dependencies=[Depends(auth)])
     def put_settings(body: dict = Body(...)):
         body.pop("storage_dir", None)  # changed only by moving: POST /api/storage/change
+        body.pop("model_sources", None)  # changed per model: PUT /api/backends/{b}/models/{m}/source
         token = body.pop("hf_token", None)
         if token is not None:
             ctx.store.set_hf_token(token)
@@ -175,10 +180,69 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
             d["status"] = {"state": "storage_unavailable",
                            "reason": f"The storage folder {ctx.paths.storage} is not available (drive not connected?)."}
         d["fit"] = vram_fit(m, gpus, ctx.store.settings.gpu_index)
-        d["models"] = [{**spec.model_dump(), "status": ctx.models.status(m, spec)} for spec in m.models]
+        d["models"] = [{**spec.model_dump(), "status": ctx.models.status(m, spec), "source": source_view(m, spec)}
+                       for spec in m.models]
         d["step_titles"] = [s.title or s.type for s in m.steps]
         d["download_gb"] = round(sum(s.size_gb for s in m.models if s.required or s.default), 2)
         return d
+
+    def source_view(m: BackendManifest, spec) -> dict:
+        if spec.kind != "hf":
+            return {"custom": False}
+        src = ctx.models.source(m, spec)
+        rec = ctx.models._state.get(ctx.models.key(m.id, spec.id)) or {}
+        folder = (rec.get("source") or {}).get("folder") if rec.get("status") == "ready" else None
+        return {**src, "imported_from": folder, "downloaded_from": rec.get("repo")}
+
+    def model_or_404(backend_id: str, model_id: str):
+        m = ctx.manifests.get(backend_id)
+        spec = next((s for s in (m.models if m else []) if s.id == model_id), None)
+        if spec is None:
+            raise HTTPException(404, "unknown model")
+        return m, spec
+
+    @app.put("/api/backends/{backend_id}/models/{model_id}/source", dependencies=[Depends(auth)])
+    def set_model_source(backend_id: str, model_id: str, body: dict = Body(...)):
+        m, spec = model_or_404(backend_id, model_id)
+        if spec.kind != "hf":
+            raise HTTPException(400, f"{spec.title} is downloaded by {m.title} itself; its source cannot be changed.")
+        try:
+            src = ModelSource.model_validate({k: str(body.get(k) or "") for k in ("repo", "revision", "endpoint")})
+        except Exception as e:
+            errs = getattr(e, "errors", None)
+            msg = "; ".join(str(x.get("msg", "")).removeprefix("Value error, ") for x in errs()) if errs else str(e)
+            raise HTTPException(400, msg)
+        if src.repo == (spec.repo or "") and src.revision in ("", spec.revision) and not src.endpoint:
+            src = ModelSource()  # same as the default: nothing to keep
+        ctx.store.set_model_source(ctx.models.key(m.id, spec.id), src)
+        ctx.bus.publish("settings", ctx.store.public_view())
+        ctx.bus.publish("backends.changed", {"backend": backend_id})
+        return source_view(m, spec)
+
+    @app.delete("/api/backends/{backend_id}/models/{model_id}/source", dependencies=[Depends(auth)])
+    def reset_model_source(backend_id: str, model_id: str):
+        m, spec = model_or_404(backend_id, model_id)
+        ctx.store.set_model_source(ctx.models.key(m.id, spec.id), None)
+        ctx.bus.publish("settings", ctx.store.public_view())
+        ctx.bus.publish("backends.changed", {"backend": backend_id})
+        return source_view(m, spec)
+
+    @app.post("/api/backends/{backend_id}/models/{model_id}/import", dependencies=[Depends(auth)])
+    def import_model(backend_id: str, model_id: str, body: dict = Body(...)):
+        m, spec = model_or_404(backend_id, model_id)
+        folder = str(body.get("path") or "").strip()
+        if not folder or not Path(folder).expanduser().is_absolute():
+            raise HTTPException(400, "an absolute folder path is required")
+        if not ctx.paths.storage_available():
+            raise HTTPException(409, f"The storage folder {ctx.paths.storage} is not available.")
+        if ctx.engine.maintenance:
+            raise HTTPException(409, "The storage folder is being moved; try again when that has finished.")
+        try:
+            r = ctx.models.import_folder(m, spec, folder)
+        except ModelError as e:
+            raise HTTPException(400, str(e))
+        ctx.bus.publish("backends.changed", {"backend": backend_id})
+        return {k: r[k] for k in ("path", "files", "bytes", "unmatched")}
 
     @app.get("/api/backends", dependencies=[Depends(auth)])
     def list_backends():
@@ -320,6 +384,18 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
         if p.suffix.lower() in (".ply", ".splat", ".spz", ".ksplat", ".sog", ".step", ".stp", ".stl", ".obj", ".glb"):
             media = "application/octet-stream"
         return FileResponse(p, media_type=media, headers={"Cache-Control": "no-cache"})
+
+    @app.post("/api/preview", dependencies=[Depends(auth)])
+    def make_preview(body: dict = Body(...)):
+        """Convert a CAD (STEP/IGES/BREP) or USD/Blender/Alembic file to a cached .glb for the viewer."""
+        try:
+            return ctx.previews.convert(str(body.get("path") or ""))
+        except PreviewError as e:
+            raise HTTPException(e.status, e.message)
+
+    @app.delete("/api/preview", dependencies=[Depends(auth)])
+    def clear_previews():
+        return {"removed": ctx.previews.clear()}
 
     @app.get("/api/fs/roots", dependencies=[Depends(auth)])
     def fs_roots():

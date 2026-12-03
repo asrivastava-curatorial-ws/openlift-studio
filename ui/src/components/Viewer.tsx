@@ -1,20 +1,46 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, fileUrl, Json, pickPaths, reveal } from "../api";
-import { openInViewer, toast, useStore, ViewTarget } from "../store";
+import { api, ApiError, fileUrl, Json, pickPaths, reveal } from "../api";
+import { go, openInViewer, toast, useStore, ViewTarget } from "../store";
 import type { Loaded, Stage, Up } from "../viewer/stage";
 import { FsBrowser } from "./FsBrowser";
 import { Icon } from "./Icon";
 
-const MODEL_RE = /\.(glb|gltf|obj|stl|ply|splat|spz|ksplat|sog)$/i;
+const MODEL_RE = /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|splat|spz|ksplat|sog)$/i;
+// Converted to .glb by the worker first (CAD in the CAD tool's environment, the rest in Blender's).
+const CAD_RE = /\.(step|stp|iges|igs|brep|brp)$/i;
+const CONVERT_RE = /\.(step|stp|iges|igs|brep|brp|usdz|usd|usda|usdc|blend|abc)$/i;
 const VIDEO_RE = /\.(mp4|webm|mov|m4v|mkv)$/i;
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
 const TEXT_RE = /\.(py|json|txt|log|csv|mtl)$/i;
-const OPEN_EXT = ["glb", "gltf", "obj", "stl", "ply", "splat", "spz", "ksplat", "sog", "json", "mp4", "webm", "mov", "png", "jpg", "jpeg", "webp", "py", "txt"];
+const OPEN_EXT = ["glb", "gltf", "vrm", "obj", "stl", "ply", "fbx", "dae", "3mf", "splat", "spz", "ksplat", "sog",
+  "step", "stp", "iges", "igs", "brep", "brp", "usdz", "usd", "usda", "usdc", "blend", "abc",
+  "json", "mp4", "webm", "mov", "m4v", "mkv", "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "py", "txt", "log", "csv", "mtl"];
 
 const base = (p: string) => p.split(/[\\/]/).pop() || p;
 
+/** A file referenced by `path` (texture, .bin, .mtl): relative names next to it; absolute paths written by
+ *  another computer (common in FBX and MTL files) are looked for next to it by name. */
+function sibling(path: string, rel: string): string {
+  const sep = path.includes("/") ? "/" : "\\";
+  const dir = path.replace(/[\\/][^\\/]*$/, "");
+  const name = /^([a-zA-Z]:)?[\\/]/.test(rel) ? base(rel) : rel;
+  return dir + sep + name.split(/[\\/]/).join(sep);
+}
+
+/** Rows for the info panel from a converted file's facts (see adapters/cad_preview.py, blender_preview.py). */
+function previewRows(i: Json): [string, string][] {
+  const rows: [string, string][] = [];
+  if (i.format) rows.push(["Format", `${i.format} (shown as a converted copy)`]);
+  if (i.solids !== undefined) rows.push(["Solids", String(i.solids)]);
+  if (i.faces !== undefined) rows.push(["CAD faces", Number(i.faces).toLocaleString("en-US")]);
+  if (Array.isArray(i.size_mm)) rows.push(["Size (mm)", i.size_mm.map((v: number) => Number(v.toFixed(2)).toLocaleString("en-US")).join(" × ")]);
+  if (i.colours) rows.push(["Colours", String(i.colours)]);
+  if (i.objects !== undefined) rows.push(["Objects", String(i.objects)]);
+  return rows;
+}
+
 function modeOf(t: ViewTarget): "3d" | "video" | "image" | "text" | "none" {
-  if (t.kind === "splat4d" || MODEL_RE.test(t.path)) return "3d";
+  if (t.kind === "splat4d" || MODEL_RE.test(t.path) || CONVERT_RE.test(t.path)) return "3d";
   if (VIDEO_RE.test(t.path)) return "video";
   if (IMAGE_RE.test(t.path)) return "image";
   if (TEXT_RE.test(t.path)) return "text";
@@ -24,7 +50,8 @@ function modeOf(t: ViewTarget): "3d" | "video" | "image" | "text" | "none" {
 function kindOf(path: string): string {
   if (/sequence\.json$/i.test(path)) return "splat4d";
   if (/\.(splat|spz|ksplat|sog)$/i.test(path)) return "splat";
-  if (MODEL_RE.test(path)) return "mesh";
+  if (CAD_RE.test(path)) return "cad";
+  if (MODEL_RE.test(path) || CONVERT_RE.test(path)) return "mesh";
   if (VIDEO_RE.test(path)) return "video";
   if (IMAGE_RE.test(path)) return "image";
   return "file";
@@ -82,8 +109,10 @@ function Welcome({ recent }: { recent: Json[] }) {
       <div class="center" style={{ pointerEvents: "auto" }}>
         <div class="col" style={{ alignItems: "center", gap: 10, maxWidth: 520 }}>
           <Icon name="cube" size={36} />
-          <div>Open a splat, 4D sequence, mesh, point cloud, stereo video or image.</div>
-          <div class="small">Splats: .ply .splat .spz · Meshes: .glb .gltf .obj .stl .ply · 4D: sequence.json</div>
+          <div>Open a splat, 4D sequence, mesh, CAD model, point cloud, stereo video or image — from OpenLift or anywhere else.</div>
+          <div class="small">Splats: .ply .splat .spz .ksplat .sog · Meshes: .glb .gltf .obj .stl .ply .fbx .dae .3mf .vrm · CAD: .step .iges .brep ·
+            USD &amp; Blender: .usdz .usd .blend .abc · 4D: sequence.json</div>
+          <div class="small muted">CAD files open once the CAD tool is installed (Models); USD and .blend files need the Blender tool.</div>
           {recent.slice(0, 6).map((a) => (
             <button key={a.path} class="btn small" style={{ maxWidth: 480 }} onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}>
               <Icon name={a.kind === "splat" || a.kind === "splat4d" ? "sparkles" : a.kind === "video" ? "play" : "cube"} size={13} />
@@ -145,6 +174,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
   const stage = useRef<Stage | null>(null);
   const [status, setStatus] = useState<{ f: number; text: string } | null>({ f: 0, text: "Starting viewer…" });
   const [error, setError] = useState<string | null>(null);
+  const [needsTool, setNeedsTool] = useState(false);
   const [info, setInfo] = useState<Loaded | null>(null);
   const [up, setUp] = useState<Up>("+Y");
   const [opts, setOpts] = useState({ grid: true, wire: false, rotate: false, bones: false, collision: false, lod: 0, point: 2 });
@@ -163,9 +193,24 @@ function Scene3D({ t }: { t: ViewTarget }) {
         s = new mod.Stage(host.current);
         stage.current = s;
         s.onFrame = (i) => setFrame(i);
-        const initialUp = mod.normUp(t.up) ?? mod.defaultUp(t.path, t.kind);
-        const res = await s.load(fileUrl(t.path), base(t.path), { kind: t.kind }, (f, text) => setStatus({ f, text }), ctrl.signal);
+        let url = fileUrl(t.path), name = base(t.path);
+        let extra: [string, string][] = [];
+        let convertedUp: Up | null = null;
+        if (CONVERT_RE.test(t.path)) {
+          // STEP/IGES/BREP and USD/Blender files: converted once to a cached .glb by the worker
+          setStatus({ f: 0, text: `Preparing ${(t.path.split(".").pop() || "").toUpperCase()} for viewing… (first time only)` });
+          const r = await api<Json>("/api/preview", { method: "POST", body: { path: t.path } });
+          if (ctrl.signal.aborted) return;
+          url = fileUrl(r.path);
+          name = base(r.path);
+          extra = previewRows(r.info || {});
+          convertedUp = mod.normUp(r.info?.up);
+        }
+        const initialUp = mod.normUp(t.up) ?? convertedUp ?? mod.defaultUp(t.path, t.kind);
+        const resolve = CONVERT_RE.test(t.path) ? undefined : (rel: string) => fileUrl(sibling(t.path, rel));
+        let res = await s.load(url, name, { kind: t.kind, resolve }, (f, text) => setStatus({ f, text }), ctrl.signal);
         if (ctrl.signal.aborted) return;
+        if (extra.length) res = { ...res, info: [...res.info.filter(([k]) => !(k === "Size" && extra.some(([e]) => e === "Size (mm)"))), ...extra] };
         s.setUp(initialUp);
         setUp(initialUp);
         s.frameView();
@@ -188,7 +233,11 @@ function Scene3D({ t }: { t: ViewTarget }) {
         setInfo(res);
         setStatus(null);
       } catch (e: any) {
-        if (e?.name !== "AbortError") { setError(String(e?.message || e)); setStatus(null); }
+        if (e?.name !== "AbortError") {
+          setError(String(e?.message || e));
+          setNeedsTool(e instanceof ApiError && e.status === 409);
+          setStatus(null);
+        }
       }
     })();
     return () => { ctrl.abort(); s?.dispose(); stage.current = null; };
@@ -236,7 +285,8 @@ function Scene3D({ t }: { t: ViewTarget }) {
           {status.f > 0 && <div class="progress" style={{ width: "100%" }}><div style={{ width: `${Math.round(status.f * 100)}%` }} /></div>}
         </div></div>
       )}
-      {error && <div class="center"><div class="callout err" style={{ maxWidth: 520, pointerEvents: "auto" }}>{error}</div></div>}
+      {error && <div class="center"><div class="callout err" style={{ maxWidth: 520, pointerEvents: "auto" }}>{error}
+        {needsTool && <div style={{ marginTop: 10 }}><button class="btn small" onClick={() => go("models")}>Open Models</button></div>}</div></div>}
       {info && (
         <>
           <div class="hud">

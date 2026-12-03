@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -106,8 +108,11 @@ class ModelManager:
             for spec in m.models:
                 rec = self._state.get(self.key(m.id, spec.id)) or {}
                 if spec.kind == "hf" and rec.get("status") == "ready" and rec.get("path"):
+                    src_rev = (rec.get("source") or {}).get("revision") or spec.revision
                     try:
-                        fixed += ensure_hf_ref(rec["path"], spec.revision)
+                        fixed += ensure_hf_ref(rec["path"], src_rev)
+                        if rec.get("alias_path"):
+                            fixed += ensure_hf_ref(rec["alias_path"], spec.revision)
                     except OSError:
                         pass
         return fixed
@@ -126,14 +131,35 @@ class ModelManager:
         else:
             rec = self._download_adapter(m, spec, rep)
         with self._lock:
+            old = self._state.get(self.key(m.id, spec.id)) or {}
             self._state[self.key(m.id, spec.id)] = rec
             self._save()
+        if spec.kind == "hf":  # e.g. downloaded again from another source: drop what nothing uses now
+            self._drop_unused_snapshots([old.get("path"), old.get("alias_path")])
         return rec
 
-    def _download_hf(self, m: BackendManifest, spec: ModelSpec, rep: Reporter) -> dict:
+    def source(self, m: BackendManifest, spec: ModelSpec) -> dict:
+        """Where this model downloads from: the tool's own repo, or what the user set in Models → Source…"""
         s = self.store.settings
-        args = {"repo": spec.repo, "revision": spec.revision, "allow_patterns": spec.allow_patterns,
-                "cache_dir": str(self.paths.hf_hub_cache), "endpoint": s.hf_endpoint or None}
+        o = s.model_sources.get(self.key(m.id, spec.id))
+        custom = bool(o and o.is_set())
+        return {"repo": (o.repo if custom and o.repo else spec.repo) or "",
+                "revision": (o.revision if custom and o.revision else spec.revision) or "main",
+                "endpoint": (o.endpoint if custom and o.endpoint else s.hf_endpoint) or "",
+                "custom": custom}
+
+    def _download_hf(self, m: BackendManifest, spec: ModelSpec, rep: Reporter) -> dict:
+        src = self.source(m, spec)
+        old_alias = (self._state.get(self.key(m.id, spec.id)) or {}).get("alias_path")
+        if old_alias and src["repo"] == spec.repo and Path(old_alias).name == spec.revision:
+            # links to a mirror sit where the original's pinned commit downloads to: clear them first
+            shutil.rmtree(old_alias, ignore_errors=True)
+        if src["custom"]:
+            where = src["repo"] + (f"@{src['revision']}" if src["revision"] != spec.revision else "")
+            rep.log(f"{spec.title}: using the source set in Models → Source…: {where}"
+                    + (f" from {src['endpoint']}" if src["endpoint"] else ""))
+        args = {"repo": src["repo"], "revision": src["revision"], "allow_patterns": spec.allow_patterns,
+                "cache_dir": str(self.paths.hf_hub_cache), "endpoint": src["endpoint"] or None}
         env = dict(os.environ)
         env["HF_HOME"] = str(self.paths.hf_home)
         env["HF_HUB_CACHE"] = str(self.paths.hf_hub_cache)
@@ -142,8 +168,8 @@ class ModelManager:
         token = self.store.hf_token
         if token:
             env["HF_TOKEN"] = token
-        if s.hf_endpoint:
-            env["HF_ENDPOINT"] = s.hf_endpoint
+        if src["endpoint"]:
+            env["HF_ENDPOINT"] = src["endpoint"]
         result: dict = {}
         error: dict = {}
 
@@ -159,7 +185,7 @@ class ModelManager:
             t = ev.get("type")
             if t == "meta":
                 gb = ev["total_bytes"] / 1024**3
-                rep.log(f"{spec.repo}: {ev['files']} files, {gb:.2f} GB (commit {str(ev['commit'])[:10]})")
+                rep.log(f"{src['repo']}: {ev['files']} files, {gb:.2f} GB (commit {str(ev['commit'])[:10]})")
                 rep.progress(0.0, f"{spec.title}: 0 / {gb:.2f} GB")
             elif t == "progress":
                 tot = ev.get("total_bytes") or 0
@@ -172,15 +198,103 @@ class ModelManager:
                 error.update(ev)
                 rep.log("ERROR: " + ev.get("message", ""))
 
-        cmd = [sys.executable, "-m", "openlift_worker.hfget", json.dumps(args)]
+        # Put the package folder on sys.path explicitly: the desktop app starts the worker with
+        # ``python -I`` and an injected sys.path, so ``-m openlift_worker.hfget`` found nothing there
+        # (1.1.4 bug: every download from the app failed; only source checkouts, where the package
+        # is installed, worked).
+        pkg_root = str(Path(__file__).resolve().parent.parent)
+        cmd = [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+               "from openlift_worker.hfget import main; sys.exit(main())", pkg_root, json.dumps(args)]
         code = run_streaming(cmd, on_line=on_line, env=env, cancel_event=rep.cancelled)
         if code != 0 or not result:
-            raise ModelError(error.get("message") or f"download of {spec.repo} failed (exit {code})",
-                             code=error.get("code", "error"))
+            msg = error.get("message") or f"download of {src['repo']} failed (exit {code})"
+            if error.get("code") in ("not_found", "http", "network"):
+                msg += (" If the files have moved, set another repository or mirror in Models → Source…, "
+                        "or download them yourself and use “Use files from a folder…” there.")
+            raise ModelError(msg, code=error.get("code", "error"))
         rep.progress(1.0, f"{spec.title}: done")
-        ensure_hf_ref(result["path"], spec.revision, update=True)
-        return {"status": "ready", "kind": "hf", "repo": spec.repo, "path": result["path"],
-                "commit": result.get("commit"), "bytes": result.get("total_bytes"), "completed_at": time.time()}
+        ensure_hf_ref(result["path"], src["revision"], update=True)
+        rec = {"status": "ready", "kind": "hf", "repo": src["repo"], "path": result["path"],
+               "commit": result.get("commit"), "bytes": result.get("total_bytes"), "completed_at": time.time()}
+        if src["custom"]:
+            rec["source"] = {k: src[k] for k in ("repo", "revision", "endpoint")}
+        if spec.repo and src["repo"] != spec.repo:
+            # Code inside the tools loads some weights by the original repo id (offline): make the
+            # downloaded files appear under that id too.
+            rec["alias_path"] = str(self._alias(spec, Path(result["path"])))
+            rep.log(f"{spec.title}: also available as {spec.repo}")
+        elif src["revision"] != spec.revision:
+            ensure_hf_ref(result["path"], spec.revision, update=True)
+        return rec
+
+    # ------------------------------------------------------------ other sources
+    def _repo_folder(self, repo: str) -> Path:
+        return self.paths.hf_hub_cache / f"models--{repo.replace('/', '--')}"
+
+    def _alias(self, spec: ModelSpec, src_snap: Path) -> Path:
+        """Mirror a snapshot downloaded from another repo into the cache folder of ``spec.repo``, as links
+        (relative symlinks, else hard links, else copies), and point refs/<revision> at it."""
+        rev = spec.revision or "main"
+        # Not the mirror's commit: a duplicated repo keeps the original's commit ids, and a later download
+        # from the original would then find this folder of links "already downloaded".
+        name = rev if COMMIT_RE.match(rev) else hashlib.sha1(f"openlift-alias|{src_snap}".encode()).hexdigest()
+        dst = self._repo_folder(spec.repo) / "snapshots" / name
+        if dst.resolve() != src_snap.resolve():
+            for rel, real in _snapshot_files(src_snap):
+                _place(real, dst / rel, prefer_symlink=True)
+        ensure_hf_ref(dst, rev, update=True)
+        return dst
+
+    def import_folder(self, m: BackendManifest, spec: ModelSpec, folder: str | Path) -> dict:
+        """Use weights the user downloaded themselves. ``folder`` holds the repository's files in its own
+        layout (a git clone, a ``huggingface-cli download --local-dir`` folder, a browser download put
+        in the right sub-folders) or is a Hugging Face cache folder (models--owner--name). The matching
+        files are hard-linked (else copied) into the cache, so the folder can be deleted afterwards."""
+        if spec.kind != "hf" or not spec.repo:
+            raise ModelError(f"{spec.title} is fetched by {m.title} itself; it cannot be imported from a folder.")
+        root = Path(folder).expanduser()
+        if not root.is_dir():
+            raise ModelError(f"{root} is not a folder")
+        root = _cache_snapshot(root) or root
+        patterns = spec.allow_patterns or None
+        picked: list[tuple[str, Path]] = []
+        for rel, real in _snapshot_files(root):
+            if rel.split("/")[0].startswith(".") or not _matches(rel, patterns):
+                continue
+            picked.append((rel, real))
+        if not picked:
+            want = ", ".join(patterns) if patterns else "the repository files"
+            raise ModelError(f"No files for {spec.title} were found in {root}. Expected {want}, "
+                             "in the same sub-folders as on Hugging Face.")
+        for rel, real in picked:
+            if _is_lfs_pointer(real):
+                raise ModelError(f"{rel} is a Git LFS pointer, not the real file. Run “git lfs pull” in "
+                                 f"{root}, or download that file from the repository's web page.")
+        unmatched = [p for p in (patterns or []) if not any(_matches(rel, [p]) for rel, _ in picked)]
+        rev = spec.revision or "main"
+        digest = hashlib.sha1(f"import|{root}|{time.time_ns()}".encode())
+        for rel, real in sorted(picked):
+            digest.update(f"{rel}|{real.stat().st_size}".encode())
+        name = rev if COMMIT_RE.match(rev) else digest.hexdigest()
+        dst = self._repo_folder(spec.repo) / "snapshots" / name
+        total = 0
+        try:
+            for rel, real in picked:
+                _place(real, dst / rel, prefer_symlink=False)
+                total += real.stat().st_size
+        except OSError as e:
+            if not COMMIT_RE.match(rev):
+                shutil.rmtree(dst, ignore_errors=True)
+            raise ModelError(f"Could not copy the files into the model cache: {e}")
+        ensure_hf_ref(dst, rev, update=True)
+        rec = {"status": "ready", "kind": "hf", "repo": spec.repo, "path": str(dst), "commit": name,
+               "bytes": total, "completed_at": time.time(), "source": {"folder": str(Path(folder).expanduser())}}
+        with self._lock:
+            old = self._state.get(self.key(m.id, spec.id)) or {}
+            self._state[self.key(m.id, spec.id)] = rec
+            self._save()
+        self._drop_unused_snapshots([old.get("path"), old.get("alias_path")])
+        return {**rec, "files": len(picked), "unmatched": unmatched}
 
     def _download_adapter(self, m: BackendManifest, spec: ModelSpec, rep: Reporter) -> dict:
         if not self.envs.is_ready(m):
@@ -217,15 +331,46 @@ class ModelManager:
                 "bytes": int(spec.size_gb * 1024**3)}
 
     def remove(self, m: BackendManifest, spec: ModelSpec) -> None:
-        rec = self._state.pop(self.key(m.id, spec.id), None)
         with self._lock:
+            rec = self._state.pop(self.key(m.id, spec.id), None) or {}
             self._save()
-        if spec.kind == "hf" and spec.repo:
-            still_used = any(v.get("repo") == spec.repo for v in self._state.values())
-            folder = self.paths.hf_hub_cache / f"models--{spec.repo.replace('/', '--')}"
-            if not still_used and folder.exists():
+        if spec.kind != "hf":
+            return None
+
+        def used(repo: str) -> bool:
+            return any(v.get("repo") == repo or _alias_repo(v) == repo for v in self._state.values())
+
+        for repo in {r for r in (rec.get("repo"), spec.repo) if r}:
+            folder = self._repo_folder(repo)
+            if not used(repo) and folder.exists():
                 shutil.rmtree(folder, ignore_errors=True)
+        self._drop_unused_snapshots([rec.get("alias_path"), rec.get("path")])
         return None
+
+    def _drop_unused_snapshots(self, snapshots: list) -> None:
+        """Delete snapshot folders no download record uses any more, and refs that point at them."""
+        for p in snapshots:
+            if not p:
+                continue
+            snap = Path(p)
+            if snap.parent.name != "snapshots" or not snap.is_dir() or snap.is_symlink():
+                continue
+            if any(v.get("path") == str(snap) or v.get("alias_path") == str(snap) for v in self._state.values()):
+                continue
+            shutil.rmtree(snap, ignore_errors=True)
+            try:
+                if not any(snap.parent.iterdir()):  # nothing left of this repo: free its blobs too
+                    shutil.rmtree(snap.parent.parent, ignore_errors=True)
+                    continue
+            except OSError:
+                continue
+            refs = snap.parent.parent / "refs"
+            for ref in (refs.rglob("*") if refs.is_dir() else []):
+                try:
+                    if ref.is_file() and ref.read_text("utf-8").strip() == snap.name:
+                        ref.unlink()
+                except OSError:
+                    pass
 
     def forget_backend(self, m: BackendManifest) -> None:
         """Forget adapter-prefetched weights when a backend env is removed."""
@@ -236,3 +381,81 @@ class ModelManager:
         if changed:
             with self._lock:
                 self._save()
+
+
+# ---------------------------------------------------------------- helpers for other sources
+def _alias_repo(rec: dict) -> str | None:
+    """owner/name of the cache folder an alias snapshot lives in (…/models--owner--name/snapshots/x)."""
+    a = rec.get("alias_path")
+    if not a:
+        return None
+    folder = Path(a).parent.parent.name
+    return folder[len("models--"):].replace("--", "/", 1) if folder.startswith("models--") else None
+
+
+def _matches(rel: str, patterns: list[str] | None) -> bool:
+    """huggingface_hub's allow_patterns rule: fnmatch, and a pattern ending in "/" means everything in it."""
+    if not patterns:
+        return True
+    return any(fnmatch.fnmatch(rel, p + "*" if p.endswith("/") else p) for p in patterns)
+
+
+def _snapshot_files(root: Path):
+    """(relative posix path, real file) for every file under root, following file symlinks (a Hugging
+    Face snapshot links to ../../blobs) but not directory symlinks."""
+    root = Path(root)
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in (".git", "__pycache__"))
+        for fn in sorted(filenames):
+            f = Path(dirpath) / fn
+            real = Path(os.path.realpath(f))
+            if real.is_file():
+                yield f.relative_to(root).as_posix(), real
+
+
+def _cache_snapshot(folder: Path) -> Path | None:
+    """If ``folder`` is a Hugging Face cache folder (models--owner--name), the snapshot to use."""
+    snaps = folder / "snapshots"
+    if not snaps.is_dir():
+        return None
+    try:
+        ref = (folder / "refs" / "main").read_text("utf-8").strip()
+        if (snaps / ref).is_dir():
+            return snaps / ref
+    except OSError:
+        pass
+    dirs = [d for d in snaps.iterdir() if d.is_dir()]
+    return max(dirs, key=lambda d: d.stat().st_mtime) if dirs else None
+
+
+def _is_lfs_pointer(f: Path) -> bool:
+    try:
+        if f.stat().st_size > 1024:
+            return False
+        with open(f, "rb") as fh:
+            return fh.read(64).startswith(b"version https://git-lfs.github.com/spec/")
+    except OSError:
+        return False
+
+
+def _place(real: Path, dst: Path, prefer_symlink: bool) -> None:
+    """Put ``real`` at ``dst``: a relative symlink (when preferred), else a hard link, else a copy."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.is_symlink() or dst.exists():
+        if dst.is_dir() and not dst.is_symlink():
+            shutil.rmtree(dst)
+        else:
+            dst.unlink()
+    if prefer_symlink:
+        try:
+            # relative to the physical folder: the kernel resolves ".." from where the link really is
+            os.symlink(os.path.relpath(os.path.realpath(real), os.path.realpath(dst.parent)), dst)
+            return
+        except (OSError, ValueError):  # no symlink rights (Windows) or another drive
+            pass
+    try:
+        os.link(real, dst)
+        return
+    except OSError:
+        pass
+    shutil.copy2(real, dst)

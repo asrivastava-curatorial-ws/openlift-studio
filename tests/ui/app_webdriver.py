@@ -177,6 +177,36 @@ def main() -> int:
         else:
             print("(no demo jobs in the data folder: viewer check skipped)")
 
+        # 1.2.0: Draco/Basis decoders are inside the app; files made elsewhere open in WebKitGTK
+        wasm = d.execute_async_script("""
+            const done = arguments[arguments.length - 1];
+            Promise.all(["draco/draco_decoder.wasm", "basis/basis_transcoder.wasm"].map((u) =>
+              fetch(u).then(async (r) => r.ok && new Uint8Array(await r.arrayBuffer()).slice(0, 4).join(",") === "0,97,115,109")))
+              .then(done, (e) => done(String(e)));""")
+        check("glTF decoders (Draco, KTX2) ship inside the app", wasm == [True, True], str(wasm))
+        nav("Jobs")
+        items = [e for e in d.find_elements(By.CSS_SELECTOR, ".job-item") if "Files from elsewhere" in text(e)]
+        if items:
+            items[0].click()
+            time.sleep(1)
+            labels = [text(a).split("\n")[0] for a in d.find_elements(By.CSS_SELECTOR, ".artifact")]
+            for label in labels:
+                art = next(a for a in d.find_elements(By.CSS_SELECTOR, ".artifact") if text(a).split("\n")[0] == label)
+                art.find_element(By.XPATH, ".//button[contains(., 'View')]").click()
+                WebDriverWait(d, 240).until(lambda x: x.find_elements(By.CSS_SELECTOR, ".viewer .hud .badge")
+                                            or x.find_elements(By.CSS_SELECTOR, ".viewer .callout.err"))
+                time.sleep(2)
+                img = shot(d, "a05-" + "".join(c if c.isalnum() else "-" for c in label))
+                errs = d.find_elements(By.CSS_SELECTOR, ".viewer .callout.err")
+                if errs and d.find_elements(By.XPATH, "//div[contains(@class,'callout')]//button[contains(., 'Open Models')]"):
+                    check(f"viewer, {label}: asks for its tool", "Models" in errs[0].text, errs[0].text[:120])
+                else:
+                    check(f"viewer, {label}", not errs and spread(img) > 3, errs[0].text[:160] if errs else f"std {spread(img):.1f}")
+                nav("Jobs")
+                time.sleep(0.5)
+        else:
+            print("(no 'Files from elsewhere' job: see tests/ui/viewer_formats.py prepare)")
+
         # optional: move the storage folder from inside the desktop app and back
         target = os.environ.get("OPENLIFT_APP_STORAGE_TEST")
         if target:

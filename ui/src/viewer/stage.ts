@@ -2,8 +2,15 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { MTLLoader } from "three/examples/jsm/loaders/MTLLoader.js";
 import { OBJLoader } from "three/examples/jsm/loaders/OBJLoader.js";
+import { ThreeMFLoader } from "three/examples/jsm/loaders/3MFLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { PLYLoader } from "three/examples/jsm/loaders/PLYLoader.js";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
@@ -11,6 +18,8 @@ import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 export type Up = "+Y" | "-Y" | "+Z" | "-Z";
 export type ContentKind = "splat" | "splat4d" | "mesh" | "points";
 export type Progress = (fraction: number, text: string) => void;
+/** Maps a file name referenced by the loaded file (textures, .bin, .mtl) to a URL, or null. */
+export type Resolve = (relative: string) => string | null;
 
 export interface Loaded {
   kind: ContentKind;
@@ -34,12 +43,25 @@ export function normUp(up?: string | null): Up | null {
  *  3DGS splats and COLMAP point clouds use the camera convention (−Y). */
 export function defaultUp(path: string, kind?: string): Up {
   const ext = path.toLowerCase().split(".").pop() || "";
-  if (ext === "stl" || kind === "cad") return "+Z";
+  if (ext === "stl" || ext === "3mf" || kind === "cad") return "+Z";
   if (kind === "splat" || kind === "splat4d" || kind === "pointcloud" || ["splat", "spz", "ksplat", "sog"].includes(ext)) return "-Y";
   return "+Y";
 }
 
 const UP_ROTATION: Record<Up, number> = { "+Y": 0, "-Y": Math.PI, "+Z": -Math.PI / 2, "-Z": Math.PI / 2 };
+
+/** Loading manager that fetches files referenced by the loaded file (textures, .bin buffers) through
+ *  the worker: the main file arrives as bytes, so relative names are resolved next to its path. */
+function resourceManager(resolve?: Resolve): THREE.LoadingManager {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((url) => {
+    if (!resolve || /^(data:|blob:|https?:|tauri:|ipc:)/i.test(url)) return url;
+    let rel = url;
+    try { rel = decodeURIComponent(url); } catch { /* keep as is */ }
+    return resolve(rel.replace(/^\.\//, "")) ?? url;
+  });
+  return manager;
+}
 
 export async function fetchBytes(url: string, onProgress?: (got: number, total: number) => void, signal?: AbortSignal): Promise<ArrayBuffer> {
   const res = await fetch(url, { signal });
@@ -185,7 +207,7 @@ export class Stage {
   }
 
   // ------------------------------------------------------------------ loading
-  async load(url: string, name: string, hint: { kind?: string }, progress: Progress, signal: AbortSignal): Promise<Loaded> {
+  async load(url: string, name: string, hint: { kind?: string; resolve?: Resolve }, progress: Progress, signal: AbortSignal): Promise<Loaded> {
     const ext = name.toLowerCase().split(".").pop() || "";
     const pct = (got: number, total: number) => progress(total ? got / total : 0, total
       ? `Reading ${(got / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB` : `Reading ${(got / 1048576).toFixed(1)} MB`);
@@ -194,8 +216,19 @@ export class Stage {
     if (signal.aborted) throw new DOMException("aborted", "AbortError");
     progress(1, "Preparing…");
     if (["splat", "spz", "ksplat", "sog"].includes(ext) || (ext === "ply" && isSplatPly(buf))) return this.addSplat(buf, name);
-    if (ext === "glb" || ext === "gltf") return this.addGltf(buf);
-    if (ext === "obj") return this.addObj(buf);
+    const manager = resourceManager(hint.resolve);
+    if (ext === "glb" || ext === "gltf" || ext === "vrm") return this.addGltf(buf, manager);
+    if (ext === "obj") return this.addObj(buf, manager, hint.resolve);
+    if (ext === "fbx") {
+      const obj = new FBXLoader(manager).parse(buf, "");
+      return this.addObject(obj, (obj as any).animations || []);
+    }
+    if (ext === "dae") {
+      const dae = new ColladaLoader(manager).parse(new TextDecoder().decode(buf), "");
+      if (!dae?.scene) throw new Error("This Collada file has no scene");
+      return this.addObject(dae.scene, (dae.scene as any).animations || []);
+    }
+    if (ext === "3mf") return this.addObject(new ThreeMFLoader(manager).parse(buf), []);
     if (ext === "stl") return this.addGeometry(new STLLoader().parse(buf), "STL");
     if (ext === "ply") return this.addGeometry(new PLYLoader().parse(buf), "PLY");
     throw new Error(`.${ext} files can't be shown in the 3D viewer`);
@@ -245,8 +278,21 @@ export class Stage {
       info: [["Frames", String(names.length)], ["Gaussians / frame", Math.round(total / names.length).toLocaleString("en-US")], ["Source", seq.source || "4D"]] };
   }
 
-  private async addGltf(buf: ArrayBuffer): Promise<Loaded> {
-    const gltf = await new GLTFLoader().parseAsync(buf, "");
+  private async addGltf(buf: ArrayBuffer, manager: THREE.LoadingManager): Promise<Loaded> {
+    // Compressed glTF from other tools: Draco / meshopt geometry and KTX2 (Basis) textures. The decoders
+    // ship with the app (public/draco, public/basis), so this works offline.
+    const loader = new GLTFLoader(manager);
+    const draco = new DRACOLoader(manager).setDecoderPath("draco/");
+    const ktx2 = new KTX2Loader(manager).setTranscoderPath("basis/");
+    loader.setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
+    try { loader.setKTX2Loader(ktx2.detectSupport(this.renderer)); } catch { /* KTX2 unsupported here */ }
+    let gltf;
+    try {
+      gltf = await loader.parseAsync(buf, "");
+    } finally {
+      draco.dispose();
+      ktx2.dispose();
+    }
     const obj = gltf.scene;
     let tris = 0, meshes = 0, collision = 0, maxLod = -1, bones = false, textured = false;
     const hullMat = new THREE.MeshBasicMaterial({ color: 0x3fb950, wireframe: true, transparent: true, opacity: 0.6, depthWrite: false });
@@ -304,10 +350,35 @@ export class Stage {
     return { kind: "mesh", info, hasBones: bones, hasCollision: collision > 0, lods: maxLod + 1 };
   }
 
-  private addObj(buf: ArrayBuffer): Loaded {
-    const obj = new OBJLoader().parse(new TextDecoder().decode(buf));
+  private async addObj(buf: ArrayBuffer, manager: THREE.LoadingManager, resolve?: Resolve): Promise<Loaded> {
+    const text = new TextDecoder().decode(buf);
+    const loader = new OBJLoader(manager);
+    // Materials and textures from the .mtl next to the file, when there is one.
+    const lib = /^\s*mtllib\s+(.+?)\s*$/m.exec(text)?.[1];
+    let withMtl = false;
+    if (lib && resolve) {
+      const url = resolve(lib);
+      try {
+        const res = url ? await fetch(url) : null;
+        if (res?.ok) {
+          const mtl = new MTLLoader(manager).parse(await res.text(), "");
+          mtl.side = THREE.DoubleSide;
+          mtl.preload();
+          loader.setMaterials(mtl);
+          withMtl = true;
+        }
+      } catch { /* no usable .mtl: plain material below */ }
+    }
+    const obj = loader.parse(text);
     obj.traverse((o: any) => {
-      if (o.isMesh) {
+      if (o.isMesh && withMtl) {
+        if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+        if (o.geometry.attributes.color) {
+          for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+            if (m && !m.map) { m.vertexColors = true; m.needsUpdate = true; }
+          }
+        }
+      } else if (o.isMesh) {
         const hasColor = !!o.geometry.attributes.color;
         if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
         o.material = new THREE.MeshStandardMaterial({ color: hasColor ? 0xffffff : 0xb1bac4, vertexColors: hasColor, roughness: 0.7, metalness: 0.05, side: THREE.DoubleSide });
@@ -317,6 +388,42 @@ export class Stage {
     this.kind = "mesh";
     this.localBox = this.visibleBox();
     return { kind: "mesh", info: [["Triangles", Math.round(this.countVisibleTris()).toLocaleString("en-US")], ["Size", this.sizeText()]] };
+  }
+
+  /** FBX, Collada and 3MF scenes (three.js loaders; no tool install needed). */
+  private addObject(obj: THREE.Object3D, animations: THREE.AnimationClip[]): Loaded {
+    let meshes = 0, bones = false, textured = false;
+    obj.traverse((o: any) => {
+      if (o.isSkinnedMesh) bones = true;
+      if (!o.isMesh) return;
+      meshes++;
+      const g = o.geometry as THREE.BufferGeometry;
+      if (!g.attributes.normal) g.computeVertexNormals();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (m.map) textured = true;
+        m.side = THREE.DoubleSide;
+      }
+    });
+    if (!meshes) throw new Error("No meshes were found in this file");
+    this.content.add(obj);
+    if (bones) {
+      this.skeleton = new THREE.SkeletonHelper(obj);
+      this.skeleton.visible = false;
+      this.scene.add(this.skeleton);
+    }
+    if (animations.length) {
+      this.mixer = new THREE.AnimationMixer(obj);
+      this.mixer.clipAction(animations[0]).play();
+    }
+    this.kind = "mesh";
+    this.localBox = this.visibleBox();
+    const info: [string, string][] = [["Triangles", Math.round(this.countVisibleTris()).toLocaleString("en-US")], ["Meshes", String(meshes)],
+      ["Textures", textured ? "yes" : "no"], ["Size", this.sizeText()]];
+    if (bones) info.push(["Skeleton", "yes"]);
+    if (animations.length) info.push(["Animations", String(animations.length)]);
+    return { kind: "mesh", info, hasBones: bones };
   }
 
   private addGeometry(g: THREE.BufferGeometry, label: string): Loaded {

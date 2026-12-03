@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 from pathlib import Path
 from typing import Literal
@@ -13,6 +14,47 @@ from pydantic import BaseModel, Field, field_validator
 from .paths import AppPaths
 
 TorchVariant = Literal["cuda", "cpu", "pypi"]
+
+REPO_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*$")
+REVISION_RE = re.compile(r"^[\w][\w./-]{0,99}$")
+URL_RE = re.compile(r"^https?://[^\s/]+(/\S*)?$")
+
+
+class ModelSource(BaseModel):
+    """Where one model's weights come from, when the user changed it (Models → Source…)."""
+    repo: str = ""       # Hugging Face repo id; "" = the tool's own repo
+    revision: str = ""   # branch, tag or commit; "" = the tool's own revision
+    endpoint: str = ""   # Hugging Face compatible server; "" = Settings → Hugging Face mirror, else huggingface.co
+
+    @field_validator("repo")
+    @classmethod
+    def _repo(cls, v: str) -> str:
+        v = v.strip().strip("/")
+        for prefix in ("https://huggingface.co/", "http://huggingface.co/", "huggingface.co/"):
+            if v.lower().startswith(prefix):
+                v = v[len(prefix):].split("/tree/")[0].strip("/")
+        if v and not REPO_RE.match(v):
+            raise ValueError("repository must look like owner/name")
+        return v
+
+    @field_validator("revision")
+    @classmethod
+    def _revision(cls, v: str) -> str:
+        v = v.strip()
+        if v and (not REVISION_RE.match(v) or ".." in v):
+            raise ValueError("revision must be a branch, tag or commit")
+        return v
+
+    @field_validator("endpoint")
+    @classmethod
+    def _endpoint(cls, v: str) -> str:
+        v = v.strip().rstrip("/")
+        if v and not URL_RE.match(v):
+            raise ValueError("server must be an http(s) address, e.g. https://hf-mirror.com")
+        return v
+
+    def is_set(self) -> bool:
+        return bool(self.repo or self.revision or self.endpoint)
 
 
 class Settings(BaseModel):
@@ -40,6 +82,8 @@ class Settings(BaseModel):
     # Folder for tool environments, weights, caches and results; "" = the data folder.
     # Changed only through the storage move (it has to move what is already there).
     storage_dir: str = ""
+    # Per-model download sources, keyed "<tool>/<model>" (Models → Source…).
+    model_sources: dict[str, ModelSource] = Field(default_factory=dict)
 
     @field_validator("torch_index_base", "pypi_index_url", "hf_endpoint")
     @classmethod
@@ -89,6 +133,18 @@ class SettingsStore:
             merged = self.settings.model_dump()
             merged.update({k: v for k, v in changes.items() if k in merged})
             self.settings = Settings.model_validate(merged)
+            _atomic_write(self.paths.settings_file, self.settings.model_dump_json(indent=2))
+            return self.settings
+
+    def set_model_source(self, key: str, source: ModelSource | None) -> Settings:
+        """Set (or with None / an empty source, reset) where one model downloads from."""
+        with self._lock:
+            sources = dict(self.settings.model_sources)
+            if source is None or not source.is_set():
+                sources.pop(key, None)
+            else:
+                sources[key] = source
+            self.settings = self.settings.model_copy(update={"model_sources": sources})
             _atomic_write(self.paths.settings_file, self.settings.model_dump_json(indent=2))
             return self.settings
 

@@ -1,5 +1,35 @@
 # Test report — OpenLift Studio
 
+## 1.2.0 (2026-12-03): viewer for files from anywhere; model sources
+
+- **Converters** (`adapters/cad_preview.py`, `adapters/blender_preview.py`), run in environments built
+  from the shipped `cad` and `blender` recipes (unchanged, so installed tools are not rebuilt): a
+  coloured two-part STEP assembly (colours kept), STEP/IGES/BREP parts, a 5,120-face STEP (8.6 s), a
+  broken STEP (clean error), and USDZ/USDA/.blend/Alembic monkeys (materials kept).
+- **Worker suite: 73 passed**, 3 skipped (the opt-in CPU integration runs). New: preview service
+  (routing, errors, cache, edited file redone, real conversions with `OPENLIFT_PREVIEW_ENVS`),
+  source validation, download from another repository found offline under the original id (also
+  after copying the cache elsewhere: links are relative), switching back frees the mirror copy,
+  pinned-commit case, folder import (repository layout and a `models--…` cache folder, `.git` and
+  unrelated files skipped, independent of the source folder, re-import replaces), refusals (empty
+  folder, Git LFS pointer, tool-fetched weights), API endpoints, Settings save keeps model sources.
+- **Browser test** (`tests/ui/viewer_formats.py`, Chrome, against the built UI): **16/16** —
+  STEP, IGES, BREP, USDZ, .blend, Alembic, FBX, Collada, 3MF, OBJ with `.mtl` texture (texture
+  checked in the rendered pixels), glTF with external buffers and GLB each rendered with the expected
+  info rows and no console errors; Models → source saved, reset, weights imported from a folder.
+- Not tested with real files: Draco/meshopt/KTX2-compressed glTF (no encoder available here); the
+  decoders are three.js's own and ship in the app.
+
+## 1.1.5 (2026-12-03): downloads from the desktop app
+
+Reported from the workstation: downloading UniRig's new config file from the app failed at once with
+`ModuleNotFoundError: No module named 'openlift_worker'`. Reproduced with the installed 1.1.4 package:
+a core runtime built from its `requirements-core.txt`, the worker started exactly as the app starts it
+(`python -I`, package folder on `sys.path`), and a fake Hugging Face Hub; the same error. With 1.1.5
+installed the same command downloads the file. New unit test: a download with a Python that has
+`huggingface_hub` but not OpenLift, run from a neutral folder (it fails on the 1.1.4 command with the
+same error). Worker suite: **62 passed**, 3 skipped (the opt-in CPU integration runs).
+
 ## 1.1.4 (2026-12-03): TRELLIS.2 builds; one package was missing
 
 The workstation re-run with 1.1.3 built TRELLIS.2 with CUDA 12.6 (CuMesh, FlexGEMM and o-voxel

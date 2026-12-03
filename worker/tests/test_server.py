@@ -118,3 +118,49 @@ def test_screenshot_saved_under_output_with_our_name(client):
     bad = client.post("/api/screenshot", json={"data_url": "data:image/png;base64,bm90IGEgcG5n"}, headers=h())
     assert bad.status_code == 400
     assert client.post("/api/screenshot", json=body).status_code == 401
+
+
+def test_model_source_and_import_endpoints(client, tmp_path):
+    url = "/api/backends/unirig/models/unirig"
+    assert client.put(url + "/source", headers=h(), json={"repo": "not a repo"}).status_code == 400
+    assert client.put(url + "/source", headers=h(), json={"endpoint": "ftp://x"}).status_code == 400
+    r = client.put(url + "/source", headers=h(), json={"repo": "https://huggingface.co/someone/UniRig-copy",
+                                                       "endpoint": "https://hf-mirror.com/"})
+    assert r.status_code == 200 and r.json()["custom"] and r.json()["repo"] == "someone/UniRig-copy"
+    assert client.ctx.store.settings.model_sources["unirig/unirig"].endpoint == "https://hf-mirror.com"
+    models = {b["id"]: b for b in client.get("/api/backends", headers=h()).json()}["unirig"]["models"]
+    assert next(x for x in models if x["id"] == "unirig")["source"]["repo"] == "someone/UniRig-copy"
+    # settings saved from the Settings page must not wipe per-model sources
+    client.put("/api/settings", headers=h(), json={**client.get("/api/settings", headers=h()).json(), "model_sources": {}})
+    assert "unirig/unirig" in client.ctx.store.settings.model_sources
+    r = client.delete(url + "/source", headers=h())
+    assert r.status_code == 200 and not r.json()["custom"] and r.json()["repo"] == "VAST-AI/UniRig"
+    # the same repo as the default is not kept as a custom source
+    assert not client.put(url + "/source", headers=h(), json={"repo": "VAST-AI/UniRig"}).json()["custom"]
+    assert client.put("/api/backends/iw3/models/iw3-stereo/source", headers=h(), json={"repo": "a/b"}).status_code == 400
+    assert client.put("/api/backends/nope/models/x/source", headers=h(), json={}).status_code == 404
+
+    assert client.post(url + "/import", headers=h(), json={"path": "relative"}).status_code == 400
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    r = client.post(url + "/import", headers=h(), json={"path": str(empty)})
+    assert r.status_code == 400 and "skeleton/" in r.json()["detail"]
+    w = tmp_path / "UniRig"
+    for rel in ("skeleton/articulation-xl_quantization_256/model.ckpt", "skin/articulation-xl/model.ckpt"):
+        (w / rel).parent.mkdir(parents=True)
+        (w / rel).write_bytes(b"\0" * 2048)
+    r = client.post(url + "/import", headers=h(), json={"path": str(w)})
+    assert r.status_code == 200 and r.json()["files"] == 2 and r.json()["unmatched"] == []
+    models = {b["id"]: b for b in client.get("/api/backends", headers=h()).json()}["unirig"]["models"]
+    m = next(x for x in models if x["id"] == "unirig")
+    assert m["status"]["state"] == "ready" and m["source"]["imported_from"] == str(w)
+
+
+def test_preview_endpoint(client, tmp_path):
+    assert client.post("/api/preview", headers=h(), json={"path": "x.step"}).status_code == 400
+    f = tmp_path / "part.STEP"
+    assert client.post("/api/preview", headers=h(), json={"path": str(f)}).status_code == 404
+    f.write_text("ISO-10303-21;")
+    r = client.post("/api/preview", headers=h(), json={"path": str(f)})
+    assert r.status_code == 409 and "Models" in r.json()["detail"]
+    assert client.delete("/api/preview", headers=h()).json() == {"removed": 0}

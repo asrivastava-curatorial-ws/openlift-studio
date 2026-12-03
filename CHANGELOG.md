@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.2.0 — 2026-12-03
+
+- **The viewer opens files from anywhere**, not only OpenLift's own results:
+  - **CAD**: STEP (with its colours and part names), IGES and BREP are converted once to a cached
+    preview in the CAD tool's environment (OpenCascade) and shown in mm, Z up, with solids, faces and
+    size. STEP results of CAD jobs now have a **View** button. Needs the CAD tool installed.
+  - **USD / USDZ, .blend, Alembic** are converted once with Blender (needs the Blender tool).
+  - **FBX, Collada (.dae), 3MF, VRM** are drawn directly, with skeletons and animation.
+  - **OBJ** uses its `.mtl` materials and textures; **glTF** with separate `.bin`/texture files works;
+    **Draco, meshopt and KTX2-compressed glTF** decode offline (decoders ship with the app).
+  - Previews are cached in `<storage>/cache/previews` and redone when the file changes.
+- **Where model weights come from is now configurable** (Models → link button next to a weight
+  file): another Hugging Face repository (e.g. when one has moved or is gated), a revision, or a
+  mirror server, per model. Files downloaded from elsewhere are also linked under the original name,
+  so tools that load them by name offline still find them. Reset returns to the default.
+- **Use files you downloaded yourself**: “Use files from a folder…” takes the repository's files from
+  a folder (browser download, `git lfs` clone, `hf download --local-dir`, or a `models--…` cache
+  folder from another computer), checks them (Git LFS pointers are refused with a clear message) and
+  links or copies them into the storage folder.
+- A failed weight download now suggests these two options.
+- Removing or replacing weights also frees what the old download left in the cache.
+
+## 1.1.5 — 2026-12-03
+
+- **Fixed: model downloads from the desktop app failed** with `No module named 'openlift_worker'`.
+  The app starts its worker with `python -I` and the worker's folder put on `sys.path`; the download
+  helper was started as `python -m openlift_worker.hfget`, which only works where the package is
+  installed (source checkouts, the GPU smoke test). It is now started the same way as the worker.
+  Every download through the app was affected since 1.0.0; downloads made by the smoke test were not.
+  A new test downloads with a Python that does not have OpenLift installed, as the app does.
+
 ## 1.1.4 — 2026-12-03
 
 - **TRELLIS.2 ran into a missing package:** BiRefNet's remote code (its background remover) imports

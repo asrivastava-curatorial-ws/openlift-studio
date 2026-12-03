@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
-import { api, fmtBytes, Json, openExternal } from "../api";
+import { api, fmtBytes, Json, openExternal, pickPaths } from "../api";
 import { go, refreshBackends, setState, toast, useStore } from "../store";
+import { FsBrowser } from "./FsBrowser";
 import { Icon } from "./Icon";
 import { Progress } from "./JobsPage";
 
@@ -55,6 +56,7 @@ function activeInstall(jobs: Record<string, Json>, id: string): Json | undefined
 
 function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
   const [open, setOpen] = useState(false);
+  const [sourceOf, setSourceOf] = useState<Json | null>(null);
   const st = b.status.state as string;
   const [cls, label] = STATE_BADGE[st] || ["", st];
   const job = activeInstall(jobs, b.id);
@@ -114,6 +116,8 @@ function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
                 {b.models.map((m: Json) => (
                   <tr key={m.id}>
                     <td>{m.title} {m.gated && <span class="badge warn">gated</span>} {!m.required && <span class="badge">optional</span>}
+                      {m.source?.custom && <span class="badge info" title={`${m.source.repo} @ ${m.source.revision}${m.source.endpoint ? ` from ${m.source.endpoint}` : ""}`}>custom source</span>}
+                      {m.status.state === "ready" && m.source?.imported_from && <span class="badge" title={m.source.imported_from}>from a folder</span>}
                       {m.description && <div class="muted small">{m.description}</div>}
                       {m.gated && m.status.state !== "ready" && (
                         <div class="small"><a href="#" onClick={(e) => { e.preventDefault(); openExternal(m.accept_url || `https://huggingface.co/${m.repo}`); }}>Accept the licence on Hugging Face →</a></div>
@@ -121,7 +125,11 @@ function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
                     </td>
                     <td class="muted">{fmtBytes(m.size_gb)}</td>
                     <td class="small">{m.license}</td>
-                    <td style={{ textAlign: "right" }}>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      {m.kind === "hf" && (
+                        <button class="btn small ghost" title="Download source, or use files you downloaded yourself" onClick={() => setSourceOf(m)}>
+                          <Icon name="link" size={13} /></button>
+                      )}
                       {m.status.state === "ready" ? (
                         <button class="btn small ghost" title="Remove weights" onClick={() => confirm(`Remove ${m.title}?`) && run(`/api/backends/${b.id}/models/${m.id}`, "DELETE")}><Icon name="trash" size={13} /></button>
                       ) : (
@@ -146,6 +154,112 @@ function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
             <ol class="muted small">{b.step_titles.map((t: string, i: number) => <li key={i}>{t}</li>)}</ol></details>}
         </div>
       )}
+      {sourceOf && <SourceDialog b={b} m={b.models.find((x: Json) => x.id === sourceOf.id) || sourceOf} onClose={() => setSourceOf(null)} />}
+    </div>
+  );
+}
+
+/** Where one model's weights come from: another repository, revision or mirror server - or files the
+ *  user downloaded themselves. */
+function SourceDialog({ b, m, onClose }: { b: Json; m: Json; onClose: () => void }) {
+  const settings = useStore((s) => s.settings);
+  const raw: Json = settings?.model_sources?.[`${b.id}/${m.id}`] || {};
+  const [repo, setRepo] = useState<string>(raw.repo || "");
+  const [rev, setRev] = useState<string>(raw.revision || "");
+  const [endpoint, setEndpoint] = useState<string>(raw.endpoint || "");
+  const [busy, setBusy] = useState<"" | "save" | "reset" | "import">("");
+  const [browsing, setBrowsing] = useState(false);
+  const url = `/api/backends/${b.id}/models/${m.id}`;
+  const ready = m.status.state === "ready";
+  const act = async (kind: "save" | "reset" | "import", fn: () => Promise<string>) => {
+    setBusy(kind);
+    try {
+      toast("ok", await fn());
+      await refreshBackends();
+      onClose();
+    } catch (e: any) {
+      toast("err", e.message);
+    } finally {
+      setBusy("");
+    }
+  };
+  const save = () => act("save", async () => {
+    const r = await api<Json>(`${url}/source`, { method: "PUT", body: { repo, revision: rev, endpoint } });
+    const next = ready ? "Remove the current weights (bin icon) and press Get to download them from there." : "Press Get to download from there.";
+    return r.custom ? `${m.title} will download from ${r.repo}. ${next}` : `${m.title} uses its default source again.`;
+  });
+  const reset = () => act("reset", async () => {
+    await api(`${url}/source`, { method: "DELETE" });
+    return `${m.title} downloads from ${m.repo} again.`;
+  });
+  const importFrom = (path: string) => act("import", async () => {
+    const r = await api<Json>(`${url}/import`, { method: "POST", body: { path } });
+    const gb = (r.bytes || 0) / 1024 ** 3;
+    const skipped = r.unmatched?.length ? ` Nothing matched ${r.unmatched.join(", ")} (fine if the repository has no such files).` : "";
+    return `${m.title}: ${r.files} file${r.files === 1 ? "" : "s"} (${fmtBytes(gb)}) ready to use.${skipped}`;
+  });
+  const pickFolder = async () => {
+    const r = await pickPaths({ directory: true, title: `Folder with the ${m.title} files` });
+    if (r === null) setBrowsing(true);
+    else if (r.length) importFrom(r[0]);
+  };
+  const server = (endpoint || settings?.hf_endpoint || "https://huggingface.co").replace(/\/+$/, "");
+  const page = `${server}/${repo || m.repo}/tree/${rev || m.revision || "main"}`;
+  return (
+    <div class="modal-bg" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div class="card modal" style={{ width: "min(680px, 92vw)" }}>
+        <div class="card-head">
+          <Icon name="link" />
+          <h2>{m.title}: where the weights come from</h2>
+          <button class="btn ghost small right" disabled={!!busy} onClick={onClose}><Icon name="x" /></button>
+        </div>
+        <div class="card-body col">
+          <div class="muted small">
+            {b.title} normally downloads these from Hugging Face <code>{m.repo}</code>{m.revision && m.revision !== "main" ? <> at <code>{m.revision}</code></> : null}.
+            If they have moved, the site is blocked or a mirror is faster, download them from somewhere else. {b.title} still finds them
+            under <code>{m.repo}</code>.
+          </div>
+          <div class="field">
+            <label>Repository</label>
+            <input type="text" value={repo} placeholder={m.repo} spellcheck={false} onInput={(e) => setRepo((e.target as HTMLInputElement).value)} />
+            <div class="help">owner/name or its huggingface.co address, e.g. a copy of the repository. Empty = {m.repo}.</div>
+          </div>
+          <div class="row" style={{ alignItems: "flex-start", gap: 12 }}>
+            <div class="field" style={{ flex: 1 }}>
+              <label>Revision</label>
+              <input type="text" value={rev} placeholder={m.revision || "main"} spellcheck={false} onInput={(e) => setRev((e.target as HTMLInputElement).value)} />
+              <div class="help">Branch, tag or commit.</div>
+            </div>
+            <div class="field" style={{ flex: 2 }}>
+              <label>Server</label>
+              <input type="text" value={endpoint} placeholder={settings?.hf_endpoint || "https://huggingface.co"} spellcheck={false}
+                onInput={(e) => setEndpoint((e.target as HTMLInputElement).value)} />
+              <div class="help">A Hugging Face mirror, e.g. https://hf-mirror.com. Empty = Settings → Mirror endpoint.</div>
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn primary" disabled={!!busy} onClick={save}>{busy === "save" && <span class="spin" />} Save</button>
+            {m.source?.custom && <button class="btn" disabled={!!busy} onClick={reset}>{busy === "reset" && <span class="spin" />} Reset to default</button>}
+            <button class="btn ghost right" onClick={() => openExternal(page)}><Icon name="link" size={13} /> Open the repository page</button>
+          </div>
+          <div class="section-title" style={{ marginTop: 8 }}>Or use files you downloaded yourself</div>
+          <div class="muted small">
+            Download them in a browser, with <code>git clone</code> and <code>git lfs pull</code>, or with{" "}
+            <code>hf download {repo || m.repo} --local-dir &lt;folder&gt;</code>, keeping the repository's sub-folders. A Hugging Face
+            cache folder (<code>models--…</code>) copied from another computer works too. The files are linked or copied into OpenLift's
+            storage, so the folder can be removed afterwards.
+          </div>
+          <div class="small">Files needed:{" "}
+            {m.allow_patterns?.length ? m.allow_patterns.map((p: string) => <code key={p} style={{ marginRight: 6 }}>{p}</code>) : "all files of the repository"}
+            {" "}({fmtBytes(m.size_gb || 0)})</div>
+          <div class="row">
+            <button class="btn" disabled={!!busy} onClick={pickFolder}>
+              {busy === "import" ? <span class="spin" /> : <Icon name="folder" size={13} />} Use files from a folder…</button>
+            {busy === "import" && <span class="muted small">Adding the files… large files take a while when the folder is on another drive.</span>}
+          </div>
+        </div>
+      </div>
+      {browsing && <FsBrowser directory onDone={(p) => { setBrowsing(false); if (p?.length) importFrom(p[0]); }} />}
     </div>
   );
 }

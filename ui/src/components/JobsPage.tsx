@@ -158,8 +158,8 @@ function JobDetail({ id }: { id: string }) {
 }
 
 function Artifact({ a }: { a: Json }) {
-  const viewable = ["splat", "splat4d", "mesh", "video", "image", "pointcloud", "code"].includes(a.kind) ||
-    /\.(glb|gltf|obj|stl|ply|splat|spz|mp4|webm|png|jpg|jpeg|webp|py|json)$/i.test(a.path);
+  const viewable = ["splat", "splat4d", "mesh", "video", "image", "pointcloud", "code", "cad"].includes(a.kind) ||
+    /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|step|stp|iges|igs|brep|usdz|usd|blend|splat|spz|mp4|webm|png|jpg|jpeg|webp|py|json)$/i.test(a.path);
   const isMesh = a.kind === "mesh" && /\.(glb|gltf|obj|stl|ply)$/i.test(a.path);
   return (
     <div class="artifact">

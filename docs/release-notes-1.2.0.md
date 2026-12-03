@@ -1,16 +1,16 @@
 OpenLift Studio turns photos, video and single images into **Gaussian splats, 4D splats, textured
 meshes, stereo VR video, CAD files and game-ready assets** on your own NVIDIA GPU, offline once set
 up. It drives open-source research projects unmodified, at pinned versions, each in its own Python
-environment, and downloads their weights once. This is the first public release.
+environment, and downloads their weights once.
 
 ## Downloads
 
 | File | For |
 |---|---|
-| `OpenLift.Studio_1.1.4_amd64.deb` | Debian, Ubuntu, Kubuntu: `sudo apt install ./OpenLift.Studio_1.1.4_amd64.deb` |
-| `OpenLift.Studio-1.1.4-1.x86_64.rpm` | Fedora, openSUSE |
-| `OpenLift.Studio_1.1.4_amd64.AppImage` | any x86_64 Linux: `chmod +x` it and run it |
-| `OpenLift.Studio_1.1.4_x64-setup.exe`, `.msi` | Windows 10/11, built by CI; the GPU tools are best supported on Linux |
+| `OpenLift.Studio_1.2.0_amd64.deb` | Debian, Ubuntu, Kubuntu: `sudo apt install ./OpenLift.Studio_1.2.0_amd64.deb` |
+| `OpenLift.Studio-1.2.0-1.x86_64.rpm` | Fedora, openSUSE |
+| `OpenLift.Studio_1.2.0_amd64.AppImage` | any x86_64 Linux: `chmod +x` it and run it |
+| `OpenLift.Studio_1.2.0_x64-setup.exe`, `.msi` | Windows 10/11, built by CI; the GPU tools are best supported on Linux |
 
 ## Requirements
 
@@ -31,6 +31,12 @@ video → 4D splat and auto-rigging with UniRig (1.1.3).
 
 ## Changes
 
+- **1.2.0:** the viewer opens files made anywhere: STEP (with colours), IGES and BREP; USD/USDZ,
+  .blend and Alembic; FBX, Collada, 3MF and VRM; OBJ with its materials and textures; glTF with
+  separate files or Draco/meshopt/KTX2 compression. Each weight file can download from another
+  repository, revision or mirror (Models → link button), or use files you downloaded yourself.
+- **1.1.5:** model downloads from the desktop app work (they failed with "No module named
+  'openlift_worker'"; downloads made by the GPU smoke test were not affected).
 - **1.1.4:** recipes can add small packages to installed tools without a rebuild ("top-ups");
   TRELLIS.2 gets `einops` for its background remover this way.
 - **1.1.3:** a CUDA toolkit older than a tool needs is skipped (Ubuntu's 12.0 broke CuMesh); the

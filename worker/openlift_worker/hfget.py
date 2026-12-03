@@ -1,6 +1,6 @@
 """Download one Hugging Face repo snapshot into the shared cache, reporting progress.
 
-Runs as a child process of the worker (``python -m openlift_worker.hfget``) so a
+Runs as a child process of the worker (see ModelManager._download_hf) so a
 download can be cancelled by killing it. Prints JSON lines on stdout.
 The token is read from the HF_TOKEN environment variable, never from argv.
 """

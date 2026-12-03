@@ -18,6 +18,9 @@ separate licence from their owners.
 | [Preact](https://github.com/preactjs/preact) | 10.x | MIT |
 | [three.js](https://github.com/mrdoob/three.js) | 0.180.0 | MIT |
 | [Spark (Gaussian splat renderer)](https://github.com/sparkjsdev/spark) | 2.4.0 | MIT |
+| [Draco decoder](https://github.com/google/draco) (from three.js, `ui/public/draco`) | three.js 0.180.0 copy | Apache-2.0 |
+| [Basis Universal transcoder](https://github.com/BinomialLLC/basis_universal) (from three.js, `ui/public/basis`) | three.js 0.180.0 copy | Apache-2.0 |
+| [meshoptimizer decoder](https://github.com/zeux/meshoptimizer) (from three.js) | three.js 0.180.0 copy | MIT |
 | [JetBrains Mono (via @fontsource)](https://github.com/JetBrains/JetBrainsMono) | 5.x | OFL-1.1 |
 
 Worker runtime (installed into the private Python environment on first start, from PyPI with pinned

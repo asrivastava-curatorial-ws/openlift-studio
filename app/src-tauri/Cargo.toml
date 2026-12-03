@@ -1,6 +1,6 @@
 [package]
 name = "openlift-studio"
-version = "1.1.4"
+version = "1.2.0"
 description = "OpenLift Studio — photos, video and images to Gaussian splats, 3D meshes, stereo video, CAD and game assets"
 authors = ["Abhisht Srivastava"]
 license = "GPL-3.0-or-later"
