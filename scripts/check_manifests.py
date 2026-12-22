@@ -115,7 +115,7 @@ def main() -> int:
         for platform in ("linux", "windows"):
             if platform not in m.get("platforms", ["linux", "windows"]):
                 continue
-            src = Path(a.upstream)
+            src = Path(a.upstream).resolve()
             reqs, skipped = requirements(m, platform, a.variant, src)
             if any(r.startswith("-r ") and not Path(r[3:]).exists() for r in reqs):
                 print(f"SKIP  {m['id']:10s} {platform:7s} needs upstream sources (scripts/fetch_upstream.sh)")
