@@ -86,11 +86,33 @@ class Upstream(BaseModel):
     license: str = ""
 
 
+class Validation(BaseModel):
+    """Where this engine was actually run end to end (the GPU smoke test), so the app can say
+    "tested on this kind of PC" or "untested here" instead of guessing."""
+    status: Literal["validated", "untested", "experimental"] = "untested"
+    tiers: list[str] = Field(default_factory=list)      # hardware tiers it passed on (hardware.TIERS ids)
+    hardware: str = ""                                   # e.g. "NVIDIA RTX A4000 16 GB · driver 580 · Kubuntu 24.04"
+    date: str = ""
+    runs: list[dict] = Field(default_factory=list)      # [{"what": "image → mesh", "seconds": 120}]
+    notes: str = ""
+
+
+LicenceClass = Literal["foss", "open-weight", "research-only", "non-commercial", "restricted", "unverified"]
+
+
 class BackendManifest(BaseModel):
     id: str
     title: str
     summary: str
     category: str = "core"
+    capabilities: list[str] = Field(default_factory=list)   # e.g. image-to-3d, text-to-cad
+    compute: list[str] = Field(default_factory=list)        # cuda / rocm / xpu / cpu (empty: cuda if requires_gpu, else cpu)
+    min_compute_capability: float | None = None
+    min_ram_gb: float = 0
+    recommended_ram_gb: float = 0
+    offload_min_vram_gb: float | None = None   # runs on smaller GPUs by offloading to RAM (slower), down to this
+    licence_class: LicenceClass | None = None
+    validation: Validation = Field(default_factory=Validation)
     upstream: list[Upstream] = Field(default_factory=list)
     license: str = ""
     license_notes: str = ""

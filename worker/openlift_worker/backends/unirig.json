@@ -2,7 +2,13 @@
   "id": "unirig",
   "title": "Auto-rigging (UniRig, by Tripo)",
   "summary": "Predicts a skeleton and skinning weights for characters, creatures and articulated objects. Output imports into Godot, Unity, Unreal and Blender ready to animate.",
-  "category": "game",
+  "category": "character",
+  "capabilities": ["auto-rig", "skinning"],
+  "compute": ["cuda"],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "foss",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Auto-rig + Godot asset", "seconds": 87, "pipelines": ["auto_rig"]}]},
   "upstream": [
     {"name": "UniRig (SIGGRAPH 2025, Tsinghua + Tripo)", "url": "https://github.com/VAST-AI-Research/UniRig", "version": "6793c66 (2026-06-04)", "license": "MIT"},
     {"name": "Blender as a Python module (bpy 4.2 LTS)", "url": "https://pypi.org/project/bpy/", "version": "4.2.0", "license": "GPL-3.0"}

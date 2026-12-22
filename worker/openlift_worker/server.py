@@ -21,14 +21,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, system
+from . import __version__, compat, hardware, system
 from .envs import EnvManager
 from .events import EventBus
-from . import storage
+from . import storage, voices
 from .jobs import Engine, StepError
 from .manifest import BackendManifest, load_manifests
 from .models import ModelError, ModelManager
 from .paths import AppPaths
+from .library import Library
+from .batch import BatchService
 from .preview import PreviewError, PreviewService
 from .settings import ModelSource
 from .pipelines import CATALOG, MESH_EXT, IMAGE_EXT, VIDEO_EXT, classify
@@ -36,7 +38,10 @@ from .settings import SettingsStore
 
 SERVABLE_EXT = set(MESH_EXT + IMAGE_EXT + VIDEO_EXT) | {
     ".splat", ".spz", ".ksplat", ".sog", ".bin", ".mtl", ".json", ".py", ".step", ".stp", ".txt", ".log",
-    ".csv", ".gif", ".svg", ".dae", ".3mf", ".ktx2", ".tga", ".md"}
+    ".csv", ".gif", ".svg", ".dae", ".3mf", ".ktx2", ".tga", ".md", ".mp3", ".wav", ".ogg", ".m4a", ".opus", ".flac",
+    ".lrc", ".srt", ".vtt"}
+# Files that could run script if opened directly get a sandbox (an SVG from elsewhere must not reach the API).
+SANDBOXED_EXT = {".svg"}
 
 
 @dataclass
@@ -51,6 +56,8 @@ class Context:
     token: str
     adapters_dir: Path
     previews: PreviewService | None = None
+    library: Library | None = None
+    batch: BatchService | None = None
 
 
 def build_context(data_dir: Path, adapters_dir: Path, token: str, uv: str | None = None,
@@ -76,7 +83,40 @@ def build_context(data_dir: Path, adapters_dir: Path, token: str, uv: str | None
     if start_engine:
         engine.start()
     previews = PreviewService(paths, envs, manifests, adapters_dir)
-    return Context(paths, store, envs, models, engine, manifests, bus, token, adapters_dir, previews)
+    library = Library(paths)
+    engine.spec_extras = lambda job: spec_extras(library, engine, job)
+    batch = BatchService(paths, engine, interval=float(os.environ.get("OPENLIFT_BATCH_INTERVAL") or 10))
+    if start_engine:
+        batch.start()
+    return Context(paths, store, envs, models, engine, manifests, bus, token, adapters_dir, previews, library, batch)
+
+
+def spec_extras(library: Library, engine: Engine, job) -> dict:
+    """Context for adapters: the app version, Viewer annotations of the inputs, what OpenLift knows about
+    each input (kind, label, up axis — from the job that made it) and, for archiving, those jobs' records."""
+    paths: list[str] = []
+    for v in (job.inputs or {}).values():
+        for it in (v if isinstance(v, list) else [v]):
+            if it:
+                paths.append(str(it))
+    meta: dict = {}
+    sources: dict = {}
+    if paths:
+        wanted = set(paths)
+        for j in engine.list():
+            if j.get("kind") != "pipeline" or j.get("id") == job.id:
+                continue
+            for a in j.get("artifacts") or []:
+                ap = a.get("path")
+                if ap in wanted:
+                    meta[ap] = {k: a[k] for k in ("kind", "label", "up") if a.get(k)}
+                    sources[j["id"]] = j
+    out = {"app_version": __version__, "annotations": library.annotations_for(paths), "input_meta": meta}
+    if job.pipeline in ("archive",):
+        keep = ("id", "title", "pipeline", "status", "created", "started", "ended", "inputs", "params", "steps",
+                "warnings", "provenance", "job_dir")
+        out["source_jobs"] = [{k: j.get(k) for k in keep} for j in sources.values()]
+    return out
 
 
 def vram_fit(m: BackendManifest, gpus: list[system.GPU], gpu_index: int) -> dict:
@@ -123,6 +163,126 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
                      "worker_python": sys.version.split()[0],
                      "storage": storage.describe(ctx.paths, with_sizes=False)})
         return info
+
+    def hw_profile(refresh: bool = False) -> dict:
+        s = ctx.store.settings
+        return hardware.profile(ctx.paths.root, ctx.paths.storage if ctx.paths.storage_available() else None,
+                                s.gpu_index, s.cuda_home, refresh=refresh)
+
+    @app.get("/api/system/profile", dependencies=[Depends(auth)])
+    def get_profile(refresh: bool = False):
+        return hw_profile(refresh)
+
+    @app.post("/api/system/profile/ack", dependencies=[Depends(auth)])
+    def ack_profile():
+        hw_profile()
+        hardware.acknowledge(ctx.paths.root)
+        return hw_profile()
+
+    @app.get("/api/system/stats", dependencies=[Depends(auth)])
+    def get_stats():
+        d = dict(hardware.stats(ctx.paths.storage if ctx.paths.storage_available() else None))
+        jobs = ctx.engine.jobs.values()
+        d["queue"] = {"running": sum(1 for j in jobs if j.status == "running"),
+                      "queued": sum(1 for j in jobs if j.status == "queued")}
+        return d
+
+    # ------------------------------------------------------------------ asset library
+    @app.get("/api/assets", dependencies=[Depends(auth)])
+    def list_assets():
+        return ctx.library.list(ctx.engine.list())
+
+    @app.put("/api/assets/meta", dependencies=[Depends(auth)])
+    def set_asset_meta(body: dict = Body(...)):
+        tags = body.get("tags")
+        if tags is not None and not isinstance(tags, list):
+            raise HTTPException(400, "tags must be a list")
+        try:
+            return ctx.library.set_meta(str(body.get("key") or ""), body.get("favourite"), tags, body.get("note"))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/assets/add", dependencies=[Depends(auth)])
+    def add_assets(body: dict = Body(...)):
+        paths = body.get("paths") or []
+        if not isinstance(paths, list) or not paths:
+            raise HTTPException(400, "paths: a list of files is required")
+        if not ctx.paths.storage_available():
+            raise HTTPException(409, f"The storage folder {ctx.paths.storage} is not available.")
+        try:
+            return {"added": ctx.library.add_files([str(x) for x in paths])}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.delete("/api/assets/added/{name}", dependencies=[Depends(auth)])
+    def remove_added_asset(name: str):
+        try:
+            ctx.library.remove_added(name)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return {"ok": True}
+
+    # ------------------------------------------------------------------ batch digitisation
+    @app.get("/api/batch", dependencies=[Depends(auth)])
+    def batch_status():
+        return ctx.batch.status()
+
+    @app.put("/api/batch/config", dependencies=[Depends(auth)])
+    def batch_config(body: dict = Body(...)):
+        try:
+            ctx.batch.set_config(body)
+        except (ValueError, StepError) as e:
+            raise HTTPException(400, str(e))
+        return ctx.batch.status()
+
+    @app.post("/api/batch/scan", dependencies=[Depends(auth)])
+    def batch_scan(body: dict = Body(default={})):
+        res = ctx.batch.scan(now_ok=bool((body or {}).get("now")))
+        if res.get("error"):
+            raise HTTPException(409, res["error"])
+        return ctx.batch.status()
+
+    @app.post("/api/batch/objects/{name}/retry", dependencies=[Depends(auth)])
+    def batch_retry(name: str):
+        try:
+            ctx.batch.retry(name)
+        except KeyError:
+            raise HTTPException(404, "unknown object")
+        return ctx.batch.status()
+
+    @app.delete("/api/batch/objects/{name}", dependencies=[Depends(auth)])
+    def batch_forget(name: str):
+        ctx.batch.forget(name)
+        return ctx.batch.status()
+
+    @app.get("/api/annotations", dependencies=[Depends(auth)])
+    def get_annotations(path: str):
+        return {"path": path, "data": ctx.library.get_annotations(path)}
+
+    @app.put("/api/annotations", dependencies=[Depends(auth)])
+    def put_annotations(body: dict = Body(...)):
+        path = str(body.get("path") or "")
+        if not path or not Path(path).is_absolute() or not Path(path).is_file():
+            raise HTTPException(400, "path: an existing file is required")
+        try:
+            return {"path": path, "data": ctx.library.set_annotations(path, body.get("data") or {})}
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.post("/api/thumbs", dependencies=[Depends(auth)])
+    def save_thumb(body: dict = Body(...)):
+        """Store a picture of a library item: by its key, or by its path (the viewer sends the path)."""
+        key = str(body.get("key") or "")
+        if not key and body.get("path"):
+            key = ctx.library.key_for_path(str(body["path"]), ctx.engine.list()) or ""
+        if not key:
+            return {"thumb": None, "reason": "not in the library"}
+        if body.get("only_if_missing") and ctx.library.has_thumb(key):
+            return {"thumb": None, "reason": "exists"}
+        try:
+            return {"thumb": ctx.library.save_thumb(key, str(body.get("png") or ""))}
+        except (ValueError, TypeError) as e:
+            raise HTTPException(400, str(e))
 
     # ------------------------------------------------------------------ storage folder
     @app.get("/api/storage", dependencies=[Depends(auth)])
@@ -173,9 +333,14 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
         return ctx.store.public_view()
 
     # ------------------------------------------------------------------ backends / models
-    def backend_view(m: BackendManifest, gpus) -> dict:
+    def backend_view(m: BackendManifest, gpus, prof: dict | None = None) -> dict:
         d = m.model_dump(exclude={"steps", "verify"})
         d["status"] = ctx.envs.status(m)
+        if prof is not None:
+            d["compat"] = compat.evaluate(m, prof, installed=d["status"].get("state") in ("installed", "ready", "outdated"))
+        d["licence_class"] = compat.licence_class(m)
+        d["licence_label"] = compat.LICENCE_LABEL[d["licence_class"]]
+        d["compute"] = compat.compute_of(m)
         if not m.external and not ctx.paths.storage_available():
             d["status"] = {"state": "storage_unavailable",
                            "reason": f"The storage folder {ctx.paths.storage} is not available (drive not connected?)."}
@@ -247,7 +412,8 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
     @app.get("/api/backends", dependencies=[Depends(auth)])
     def list_backends():
         gpus = system.detect_gpus()
-        return [backend_view(m, gpus) for m in ctx.manifests.values()]
+        prof = hw_profile()
+        return [backend_view(m, gpus, prof) for m in ctx.manifests.values()]
 
     @app.post("/api/backends/{backend_id}/install", dependencies=[Depends(auth)])
     def install_backend(backend_id: str, body: dict = Body(default={})):
@@ -286,9 +452,22 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
     @app.get("/api/pipelines", dependencies=[Depends(auth)])
     def list_pipelines():
         out = []
+        prof = hw_profile()
         for p in CATALOG.values():
             d = p.to_dict()
-            d["missing"] = ctx.engine.missing_requirements(p.id, {}, p.resolve_params({}))
+            params = p.resolve_params({})
+            d["missing"] = ctx.engine.missing_requirements(p.id, {}, params)
+            verdicts = []
+            for bid, _models in p.requirements({}, params):
+                m = ctx.manifests.get(bid)
+                if m is not None:
+                    v = compat.evaluate(m, prof, installed=ctx.envs.status(m).get("state") in ("installed", "ready", "outdated"))
+                    verdicts.append({**v, "engine": m.title})
+            d["compat"] = compat.worst(verdicts)
+            d["engines"] = [{"id": bid, "title": ctx.manifests[bid].title,
+                             "licence_class": compat.licence_class(ctx.manifests[bid]),
+                             "validation": ctx.manifests[bid].validation.model_dump()}
+                            for bid, _ in p.requirements({}, params) if bid in ctx.manifests]
             out.append(d)
         return out
 
@@ -340,6 +519,35 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
     def rerun_job(job_id: str):
         return ctx.engine.rerun(job_id).summary()
 
+    # ------------------------------------------------------------------ My voices
+    @app.get("/api/voices", dependencies=[Depends(auth)])
+    def voices_list():
+        return voices.list_voices(ctx.paths)
+
+    @app.patch("/api/voices/{vid}", dependencies=[Depends(auth)])
+    def voices_update(vid: str, body: dict = Body(default={})):
+        try:
+            v = voices.update_voice(ctx.paths, vid, body)
+        except KeyError:
+            raise HTTPException(404, "unknown voice")
+        ctx.bus.publish("voices.changed", {"id": vid})
+        return v
+
+    @app.delete("/api/voices/{vid}", dependencies=[Depends(auth)])
+    def voices_delete(vid: str):
+        try:
+            voices.delete_voice(ctx.paths, vid)
+        except KeyError:
+            raise HTTPException(404, "unknown voice")
+        ctx.bus.publish("voices.changed", {"id": vid})
+        return {"ok": True}
+
+    @app.post("/api/jobs/cleanup", dependencies=[Depends(auth)])
+    def cleanup_jobs(body: dict = Body(default={})):
+        """Jobs → Clean up: delete finished jobs in bulk ({"statuses": [...], "older_than_days": n,
+        "dry_run": true} previews)."""
+        return ctx.engine.cleanup(body.get("statuses"), body.get("older_than_days"), bool(body.get("dry_run")))
+
     @app.delete("/api/jobs/{job_id}", dependencies=[Depends(auth)])
     def delete_job(job_id: str, files: bool = True):
         try:
@@ -383,7 +591,20 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
         media = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
         if p.suffix.lower() in (".ply", ".splat", ".spz", ".ksplat", ".sog", ".step", ".stp", ".stl", ".obj", ".glb"):
             media = "application/octet-stream"
-        return FileResponse(p, media_type=media, headers={"Cache-Control": "no-cache"})
+        headers = {"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"}
+        if p.suffix.lower() in SANDBOXED_EXT:
+            headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+        return FileResponse(p, media_type=media, headers=headers)
+
+    @app.get("/api/files/companions", dependencies=[Depends(auth)])
+    def file_companions(path: str):
+        """Files of the same name beside a song, narration or video that the Viewer shows with it: timed lyrics
+        (.lrc), captions (.vtt, .srt) and how it was made (.json). Only those that exist, so nothing 404s."""
+        p = Path(path)
+        if not p.is_absolute():
+            raise HTTPException(400, "absolute path required")
+        return {ext.lstrip("."): str(p.with_suffix(ext)) for ext in (".lrc", ".vtt", ".srt", ".json")
+                if p.with_suffix(ext).is_file()}
 
     @app.post("/api/preview", dependencies=[Depends(auth)])
     def make_preview(body: dict = Body(...)):

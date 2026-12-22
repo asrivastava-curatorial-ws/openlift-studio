@@ -1,0 +1,115 @@
+{
+  "id": "whisper",
+  "title": "Whisper (faster-whisper)",
+  "summary": "Speech recognition in 99 languages for subtitles, transcripts and timed lyrics, with translation into English; fast on NVIDIA GPUs and usable on the CPU.",
+  "category": "audio",
+  "capabilities": [
+    "speech-to-text",
+    "subtitles",
+    "translation"
+  ],
+  "compute": [
+    "cuda",
+    "cpu"
+  ],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.2. Built against faster-whisper 1.2.1 and tested here with a scripted stand-in; the GPU smoke test (`subtitles` case) is the first real run."
+  },
+  "upstream": [
+    {
+      "name": "faster-whisper (SYSTRAN)",
+      "url": "https://github.com/SYSTRAN/faster-whisper",
+      "version": "1.2.1",
+      "license": "MIT"
+    },
+    {
+      "name": "CTranslate2 (OpenNMT)",
+      "url": "https://github.com/OpenNMT/CTranslate2",
+      "version": "4.9.4",
+      "license": "MIT"
+    },
+    {
+      "name": "Whisper large-v3 / turbo / small (OpenAI, CTranslate2 conversions)",
+      "url": "https://github.com/openai/whisper",
+      "version": "large-v3",
+      "license": "MIT"
+    },
+    {
+      "name": "NVIDIA cuBLAS and cuDNN runtime",
+      "url": "https://developer.nvidia.com/cudnn",
+      "version": "12 / 9",
+      "license": "NVIDIA proprietary (redistributable)"
+    }
+  ],
+  "license": "MIT (code and models); NVIDIA CUDA libraries under NVIDIA's licence",
+  "license_notes": "Free and open, commercial use allowed.",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 3,
+  "recommended_vram_gb": 6,
+  "python": "3.12",
+  "approx_install_gb": 1.6,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "faster-whisper, CTranslate2",
+      "packages": [
+        "faster-whisper==1.2.1",
+        "ctranslate2==4.9.4"
+      ]
+    },
+    {
+      "type": "pip",
+      "title": "CUDA 12 cuBLAS and cuDNN 9 for the GPU",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "packages": [
+        "nvidia-cublas-cu12==12.9.1.4",
+        "nvidia-cudnn-cu12==9.10.2.21"
+      ]
+    }
+  ],
+  "top_up": ["av==18.1.1"],
+  "models": [
+    {
+      "id": "whisper-large-v3-turbo",
+      "title": "Whisper large-v3 turbo (fast)",
+      "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "size_gb": 1.62,
+      "license": "MIT",
+      "required": true,
+      "default": true
+    },
+    {
+      "id": "whisper-large-v3",
+      "title": "Whisper large-v3 (most accurate; translation)",
+      "repo": "Systran/faster-whisper-large-v3",
+      "size_gb": 3.09,
+      "license": "MIT",
+      "default": false
+    },
+    {
+      "id": "whisper-small",
+      "title": "Whisper small (light, for the CPU)",
+      "repo": "Systran/faster-whisper-small",
+      "size_gb": 0.48,
+      "license": "MIT",
+      "default": false
+    }
+  ],
+  "verify": "import faster_whisper, ctranslate2; print('faster-whisper', faster_whisper.__version__, 'CUDA devices', ctranslate2.get_cuda_device_count())",
+  "notes": [
+    "Large-v3 turbo is about eight times faster than large-v3 with nearly the same accuracy, but it was not trained to translate: translation uses large-v3.",
+    "On the CPU, the small model transcribes about as fast as real time."
+  ]
+}

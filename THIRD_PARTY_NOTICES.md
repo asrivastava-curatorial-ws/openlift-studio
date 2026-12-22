@@ -4,7 +4,7 @@ OpenLift Studio is free software under the GNU General Public License v3.0 or la
 
 The installer contains only OpenLift's own code and the components listed under *Bundled*. The research
 projects and model weights listed under *Installed on demand* are **not** shipped with OpenLift: when you
-install a tool in the Models page, OpenLift downloads them from their original publishers (GitHub, PyPI,
+install an engine in the Engines page, OpenLift downloads them from their original publishers (GitHub, PyPI,
 Hugging Face) at the pinned versions shown, without modifying them. Each keeps its own licence, which you
 accept by installing it. Entries marked **non-commercial** may not be used for commercial work without a
 separate licence from their owners.
@@ -18,15 +18,48 @@ separate licence from their owners.
 | [Preact](https://github.com/preactjs/preact) | 10.x | MIT |
 | [three.js](https://github.com/mrdoob/three.js) | 0.180.0 | MIT |
 | [Spark (Gaussian splat renderer)](https://github.com/sparkjsdev/spark) | 2.4.0 | MIT |
-| [Draco decoder](https://github.com/google/draco) (from three.js, `ui/public/draco`) | three.js 0.180.0 copy | Apache-2.0 |
-| [Basis Universal transcoder](https://github.com/BinomialLLC/basis_universal) (from three.js, `ui/public/basis`) | three.js 0.180.0 copy | Apache-2.0 |
-| [meshoptimizer decoder](https://github.com/zeux/meshoptimizer) (from three.js) | three.js 0.180.0 copy | MIT |
+| [Draco decoder](https://github.com/google/draco) | three.js 0.180.0 copy | Apache-2.0 |
+| [Basis Universal transcoder](https://github.com/BinomialLLC/basis_universal) | three.js 0.180.0 copy | Apache-2.0 |
+| [meshoptimizer decoder](https://github.com/zeux/meshoptimizer) | three.js 0.180.0 copy | MIT |
 | [JetBrains Mono (via @fontsource)](https://github.com/JetBrains/JetBrainsMono) | 5.x | OFL-1.1 |
+| [Noto Sans, Noto Sans Devanagari, Noto Sans Kannada (exhibit viewer, via @fontsource)](https://github.com/notofonts) | 5.x | OFL-1.1 |
 
 Worker runtime (installed into the private Python environment on first start, from PyPI with pinned
 hashes — see `worker/requirements-core.txt`): FastAPI / Starlette (MIT / BSD-3-Clause), Uvicorn (BSD-3-Clause), Pydantic (MIT), huggingface_hub (Apache-2.0), psutil (BSD-3-Clause), httpx / httpcore (BSD-3-Clause), anyio (MIT), PyYAML (MIT), tqdm (MPL-2.0 AND MIT), filelock (Unlicense).
 
 ## Installed on demand
+
+### Text → song (ACE-Step 1.5)
+
+ACE-Step's model card allows commercial use of the music you generate and says it was trained on licensed, royalty-free and synthetic music. As with any generator, check a song does not closely imitate an existing one before publishing it.
+
+| Project | Version | Licence |
+|---|---|---|
+| [ACE-Step 1.5 (ACE Studio, StepFun)](https://github.com/ACE-Step/ACE-Step-1.5) | 2e59c9d (2026-12-14) | MIT |
+| [nano-vllm (bundled with ACE-Step, LM backend)](https://github.com/GeeeekExplorer/nano-vllm) | 0.2.0 | MIT |
+| [FlashAttention (prebuilt wheel, as ACE-Step's lock file uses)](https://github.com/mjun0812/flash-attention-prebuild-wheels) | 2.8.3 (cu128, torch 2.10, CPython 3.11) | BSD-3-Clause |
+| [ACE-Step 1.5 weights (DiT, VAE, 5 Hz planner LM)](https://huggingface.co/ACE-Step/Ace-Step1.5) | — | MIT |
+| [Qwen3-Embedding-0.6B (text encoder, inside ACE-Step's download)](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) | — | Apache-2.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| ACE-Step 1.5: turbo DiT, VAE, 1.7B planner LM, text encoder | [ACE-Step/Ace-Step1.5](https://huggingface.co/ACE-Step/Ace-Step1.5) | MIT (its Qwen3-Embedding-0.6B text encoder: Apache-2.0) |
+| 0.6B planner LM, for 6–12 GB GPUs (optional) | [ACE-Step/acestep-5Hz-lm-0.6B](https://huggingface.co/ACE-Step/acestep-5Hz-lm-0.6B) | MIT |
+| XL turbo DiT (4B): higher quality, 16 GB GPUs with offload (optional) | [ACE-Step/acestep-v15-xl-turbo](https://huggingface.co/ACE-Step/acestep-v15-xl-turbo) | MIT |
+
+### Audio & video tools
+
+Everything is free and open source. What you make with it is yours.
+
+| Project | Version | Licence |
+|---|---|---|
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+| [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm) | 0.2.0 | MIT |
+| [python-soundfile (libsndfile)](https://github.com/bastibe/python-soundfile) | 0.14.0 | BSD-3-Clause (libsndfile: LGPL-2.1) |
+| [NumPy](https://numpy.org) | 2.3.5 | BSD-3-Clause |
+| [SciPy](https://scipy.org) | 1.16.3 | BSD-3-Clause |
+| [Pillow (with HarfBuzz/raqm text shaping)](https://python-pillow.github.io) | 12.3.0 | MIT-CMU |
+| [Noto Sans fonts (bundled)](https://github.com/notofonts) | 2.x | OFL-1.1 |
 
 ### Engine exporter (Blender bpy: FBX, USDZ)
 
@@ -42,6 +75,7 @@ hashes — see `worker/requirements-core.txt`): FastAPI / Starlette (MIT / BSD-3
 | [OCP (OpenCascade bindings)](https://github.com/CadQuery/OCP) | 7.7.2 | Apache-2.0 / LGPL-2.1 (OCCT) |
 | [trimesh](https://github.com/mikedh/trimesh) | 5.2.2 | MIT |
 | [xatlas (UV unwrapping)](https://github.com/mworchel/xatlas-python) | 0.0.11 | MIT |
+| [DracoPy (Draco geometry compression)](https://github.com/seung-lab/DracoPy) | 1.5.0 | Apache-2.0 |
 | [CoACD (convex decomposition)](https://github.com/SarahWeiii/CoACD) | 1.0.14 | MIT |
 
 ### Parametric CAD from shape (cadrille) — experimental — **non-commercial parts**
@@ -57,6 +91,37 @@ The cadrille weights are CC BY-NC 4.0: non-commercial use only.
 |---|---|---|
 | cadrille RL fine-tuned weights | [maksimko123/cadrille-rl](https://huggingface.co/maksimko123/cadrille-rl) | CC BY-NC 4.0 (**non-commercial**) |
 | Qwen2-VL-2B-Instruct tokenizer/processor files | [Qwen/Qwen2-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct) | Apache-2.0 |
+
+### Chatterbox voice cloning (Resemble AI)
+
+Free and open, commercial use allowed. Clone only your own voice, or the voice of someone who agreed to it: OpenLift asks for that and records it with every voice, and every file made with a cloned voice carries an inaudible PerTh watermark.
+
+| Project | Version | Licence |
+|---|---|---|
+| [Chatterbox (Resemble AI)](https://github.com/resemble-ai/chatterbox) | ab55923c (0.1.7) | MIT |
+| [Chatterbox weights: Multilingual V3, voice encoder, S3Gen](https://huggingface.co/ResembleAI/chatterbox) | 5bb1f6ee | MIT |
+| [PerTh watermarker (Resemble AI)](https://github.com/resemble-ai/Perth) | 1.0.1 | MIT |
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| Chatterbox Multilingual V3, voice encoder and S3Gen (0.5B) | [ResembleAI/chatterbox](https://huggingface.co/ResembleAI/chatterbox) | MIT |
+
+### Demucs (stem separation)
+
+The code is MIT. The trained weights were described upstream as provided for research purposes and their Hugging Face pages now carry no licence, so their terms are unclear: fine for study and in-house work, check before publishing or selling separated tracks.
+
+| Project | Version | Licence |
+|---|---|---|
+| [Demucs (Alexandre Défossez, originally Meta AI)](https://github.com/adefossez/demucs) | 4.1.0 | MIT (code) |
+| [Hybrid Transformer Demucs weights](https://huggingface.co/adefossez/HTDemucs) | v4 | unclear (see notes) |
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| HTDemucs (4 stems) | [adefossez/HTDemucs](https://huggingface.co/adefossez/HTDemucs) | unclear |
+| HTDemucs fine-tuned (4 stems, cleaner) | [adefossez/HTDemucs-ft](https://huggingface.co/adefossez/HTDemucs-ft) | unclear |
+| HTDemucs 6 stems (+ guitar, piano) | [adefossez/HTDemucs-6s](https://huggingface.co/adefossez/HTDemucs-6s) | unclear |
 
 ### Video → 4D Gaussian splat (4DGaussians) — **non-commercial parts**
 
@@ -75,6 +140,24 @@ The CUDA rasterizer and simple-knn are under Inria's research/evaluation licence
 | [gsplat](https://github.com/nerfstudio-project/gsplat) | 1.5.3 | Apache-2.0 |
 | [scikit-image (marching cubes)](https://github.com/scikit-image/scikit-image) | 0.25.2 | BSD-3-Clause |
 
+### IndicF5 voice cloning (AI4Bharat)
+
+The weights are gated: accept AI4Bharat's conditions on Hugging Face and add your token in Settings. Clone only your own voice, or the voice of someone who agreed to it: OpenLift asks for that and records it with every voice, and every file made with a cloned voice carries an inaudible PerTh watermark.
+
+| Project | Version | Licence |
+|---|---|---|
+| [IndicF5 (AI4Bharat)](https://github.com/AI4Bharat/IndicF5) | 13f7c4d6 | No licence file in the code repository (a fork of F5-TTS, MIT) |
+| [IndicF5 weights](https://huggingface.co/ai4bharat/IndicF5) | main | MIT |
+| [Vocos vocoder (charactr)](https://huggingface.co/charactr/vocos-mel-24khz) | 0feb3fdd | MIT |
+| [F5-TTS](https://github.com/SWivid/F5-TTS) | (fork base) | MIT |
+| [PerTh watermarker (Resemble AI)](https://github.com/resemble-ai/Perth) | 1.0.1 | MIT |
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| IndicF5 (0.4B, 11 Indian languages) (gated: accept on Hugging Face) | [ai4bharat/IndicF5](https://huggingface.co/ai4bharat/IndicF5) | MIT |
+| Vocos vocoder (24 kHz mel), used by IndicF5 | [charactr/vocos-mel-24khz](https://huggingface.co/charactr/vocos-mel-24khz) | MIT |
+
 ### 2D → stereo 3D video (iw3)
 
 Depth model licences differ: the Small models are Apache-2.0; ZoeDepth is MIT.
@@ -91,11 +174,90 @@ Depth model licences differ: the Small models are Apache-2.0; ZoeDepth is MIT.
 | Video Depth Anything Small (flicker-free video depth) | upstream release | Apache-2.0 |
 | ZoeDepth N (indoor-tuned, larger) (optional) | upstream release | MIT |
 
+### Kokoro TTS
+
+Free and open: the voices may be used for any purpose, including commercial work.
+
+| Project | Version | Licence |
+|---|---|---|
+| [Kokoro-82M (hexgrad)](https://huggingface.co/hexgrad/Kokoro-82M) | 1.0 | Apache-2.0 |
+| [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) | 0.6.1 | MIT |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | 1.32.0 | MIT |
+| [eSpeak NG (espeakng-loader)](https://github.com/espeak-ng/espeak-ng) | 0.2.4 | GPL-3.0 |
+| [phonemizer](https://github.com/bootphon/phonemizer) | 3.6.0 | GPL-3.0 |
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| Kokoro v1.0 voice model (ONNX) | [github.com](https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx) | Apache-2.0 |
+| Kokoro v1.0 voices (54) | [github.com](https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin) | Apache-2.0 |
+
 ### LichtFeld Studio (optional external engine) (external program you install yourself)
 
 | Project | Version | Licence |
 |---|---|---|
 | [LichtFeld Studio](https://github.com/MrNeRF/LichtFeld-Studio) | tested against fce11b2 (2026-12-02) | GPL-3.0 |
+
+### Local language model (llama.cpp)
+
+| Project | Version | Licence |
+|---|---|---|
+| [llama.cpp, via llama-cpp-python](https://github.com/abetlen/llama-cpp-python) | 0.3.38 | MIT |
+| [Qwen2.5-Coder Instruct GGUF (Alibaba Qwen)](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF) | Q4_K_M | Apache-2.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| Qwen2.5-Coder 7B Instruct (Q4_K_M) (optional) | [Qwen/Qwen2.5-Coder-7B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF) | Apache-2.0 |
+| Qwen2.5-Coder 14B Instruct (Q4_K_M) (optional) | [Qwen/Qwen2.5-Coder-14B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct-GGUF) | Apache-2.0 |
+
+### MMAudio (sound effects)
+
+Non-commercial: MMAudio's weights are CC BY-NC 4.0 and its CLIP encoder is under Apple's research licence. Fine for museum exhibits, education and research; not for sale or paid client work.
+
+| Project | Version | Licence |
+|---|---|---|
+| [MMAudio (Ho Kei Cheng et al., CVPR 2025)](https://github.com/hkchengrex/MMAudio) | 974010a | MIT (code); CC BY-NC 4.0 (weights) |
+| [DFN5B CLIP ViT-H/14 (Apple)](https://huggingface.co/apple/DFN5B-CLIP-ViT-H-14-384) | main | Apple AMLR (research) |
+| [BigVGAN v2 (NVIDIA)](https://huggingface.co/nvidia/bigvgan_v2_44khz_128band_512x) | main | MIT |
+| [Synchformer (Iashin et al.)](https://github.com/v-iashin/Synchformer) | MMAudio v0.1 release | MIT |
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| MMAudio large 44.1 kHz v2 | [hkchengrex/MMAudio](https://huggingface.co/hkchengrex/MMAudio) | CC-BY-NC-4.0 (**non-commercial**) |
+| MMAudio audio autoencoder (44.1 kHz) | [github.com](https://github.com/hkchengrex/MMAudio/releases/download/v0.1/v1-44.pth) | CC-BY-NC-4.0 (**non-commercial**) |
+| Synchformer (keeps sound in time with the picture) | [github.com](https://github.com/hkchengrex/MMAudio/releases/download/v0.1/synchformer_state_dict.pth) | MIT |
+| DFN5B CLIP ViT-H/14 384 (Apple) | [apple/DFN5B-CLIP-ViT-H-14-384](https://huggingface.co/apple/DFN5B-CLIP-ViT-H-14-384) | Apple AMLR (research) |
+| BigVGAN v2 vocoder 44 kHz (NVIDIA) | [nvidia/bigvgan_v2_44khz_128band_512x](https://huggingface.co/nvidia/bigvgan_v2_44khz_128band_512x) | MIT |
+
+### Indic Parler-TTS (AI4Bharat)
+
+Free and open, commercial use allowed. The weights are gated: accept AI4Bharat's terms on Hugging Face and add your token in Settings.
+
+| Project | Version | Licence |
+|---|---|---|
+| [Indic Parler-TTS (AI4Bharat)](https://huggingface.co/ai4bharat/indic-parler-tts) | main | Apache-2.0 |
+| [Parler-TTS (Hugging Face)](https://github.com/huggingface/parler-tts) | 0.2.3 | Apache-2.0 |
+| [Descript Audio Codec](https://github.com/descriptinc/descript-audio-codec) | 1.0.0 | MIT |
+| [Flan-T5 large tokenizer (Google)](https://huggingface.co/google/flan-t5-large) | main | Apache-2.0 |
+| [FFmpeg (imageio-ffmpeg static build)](https://github.com/imageio/imageio-ffmpeg) | 0.8.2 | BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| Indic Parler-TTS (0.9B) (gated: accept on Hugging Face) | [ai4bharat/indic-parler-tts](https://huggingface.co/ai4bharat/indic-parler-tts) | Apache-2.0 |
+| Voice-description tokenizer (Flan-T5) | [google/flan-t5-large](https://huggingface.co/google/flan-t5-large) | Apache-2.0 |
+
+### Background masking (AI, ISNet)
+
+| Project | Version | Licence |
+|---|---|---|
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) | 1.32.0 | MIT |
+| [OpenCV (headless)](https://github.com/opencv/opencv-python) | 5.1.0.95 | Apache-2.0 |
+| [DIS / ISNet (model architecture and weights)](https://github.com/xuebinqin/DIS) | isnet-general-use | Apache-2.0 |
+
+| Weights | Source | Licence |
+|---|---|---|
+| ISNet general-use (salient object) | [github.com](https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx) | Apache-2.0 |
 
 ### Camera solver (COLMAP + FFmpeg)
 
@@ -159,3 +321,27 @@ Background removal uses BRIA RMBG-1.4 (non-commercial licence), as in TripoSG's 
 | Weights | Source | Licence |
 |---|---|---|
 | UniRig skeleton + skinning checkpoints | [VAST-AI/UniRig](https://huggingface.co/VAST-AI/UniRig) | MIT |
+| OPT-350M layout file (config.json only, no weights) | [facebook/opt-350m](https://huggingface.co/facebook/opt-350m) | OPT-175B licence (only the config file is used) |
+
+### Vector tracing (VTracer)
+
+| Project | Version | Licence |
+|---|---|---|
+| [VTracer (visioncortex)](https://github.com/visioncortex/vtracer) | 1.0.0 | MIT OR Apache-2.0 |
+
+### Whisper (faster-whisper)
+
+Free and open, commercial use allowed.
+
+| Project | Version | Licence |
+|---|---|---|
+| [faster-whisper (SYSTRAN)](https://github.com/SYSTRAN/faster-whisper) | 1.2.1 | MIT |
+| [CTranslate2 (OpenNMT)](https://github.com/OpenNMT/CTranslate2) | 4.9.4 | MIT |
+| [Whisper large-v3 / turbo / small (OpenAI, CTranslate2 conversions)](https://github.com/openai/whisper) | large-v3 | MIT |
+| [NVIDIA cuBLAS and cuDNN runtime](https://developer.nvidia.com/cudnn) | 12 / 9 | NVIDIA proprietary (redistributable) |
+
+| Weights | Source | Licence |
+|---|---|---|
+| Whisper large-v3 turbo (fast) | [mobiuslabsgmbh/faster-whisper-large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) | MIT |
+| Whisper large-v3 (most accurate; translation) | [Systran/faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3) | MIT |
+| Whisper small (light, for the CPU) | [Systran/faster-whisper-small](https://huggingface.co/Systran/faster-whisper-small) | MIT |

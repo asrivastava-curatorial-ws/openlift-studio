@@ -148,6 +148,10 @@ export class Stage {
   playing = false;
   fps = 15;
   onFrame?: (index: number) => void;
+  /** Called after every rendered frame (the Viewer moves its hotspot pins here). */
+  onRender?: () => void;
+  private marks = new THREE.Group();     // measurement line and points, in the file's coordinates
+  private raycaster = new THREE.Raycaster();
 
   constructor(private host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false, powerPreference: "high-performance" });
@@ -197,6 +201,7 @@ export class Stage {
     }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.onRender?.();
   }
 
   private ensureSpark() {
@@ -583,6 +588,90 @@ export class Stage {
     this.frame = ((i % this.frames.length) + this.frames.length) % this.frames.length;
     this.frames[this.frame].visible = true;
     this.onFrame?.(this.frame);
+  }
+
+  // ------------------------------------------------------------------ picking, views and marks
+  // Everything below works in the file's own coordinates ("local": inside the up-axis rotation), so
+  // hotspots and measurements stay valid whichever up axis is shown and in tools that keep coordinates.
+  private v3 = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
+  private arr = (v: THREE.Vector3) => [v.x, v.y, v.z].map((x) => Math.round(x * 1e6) / 1e6);
+
+  /** The surface point under a screen position (client px), with its normal; null when nothing is hit. */
+  pick(clientX: number, clientY: number): { point: number[]; normal: number[] | null } | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    (this.raycaster.params as any).Points = { threshold: this.localBox.getSize(new THREE.Vector3()).length() / 400 };
+    const targets: THREE.Object3D[] = [];
+    this.content.traverseVisible((o: any) => {
+      if (o === this.marks || o.userData.collision || o.isSkeletonHelper) return;
+      if (o.isMesh || o.isPoints || o instanceof SplatMesh) targets.push(o);
+    });
+    const hits = this.raycaster.intersectObjects(targets, false).filter((h: any) => !h.object.userData.collision);
+    if (!hits.length) return null;
+    const hit: any = hits[0];
+    const inv = this.content.matrixWorld.clone().invert();
+    const local = hit.point.clone().applyMatrix4(inv);
+    let n: THREE.Vector3;
+    if (hit.face?.normal) n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    else n = this.raycaster.ray.direction.clone().negate();
+    if (n.dot(this.raycaster.ray.direction) > 0) n.negate();   // face the viewer
+    n.transformDirection(inv);
+    return { point: this.arr(local), normal: this.arr(n.normalize()) };
+  }
+
+  /** Screen position (CSS px inside the viewer) of a local point; facing = its normal looks at the camera. */
+  toScreen(p: number[], normal?: number[] | null): { x: number; y: number; behind: boolean; facing: boolean } {
+    const w = this.v3(p).applyMatrix4(this.content.matrixWorld);
+    const v = w.clone().project(this.camera);
+    const r = this.renderer.domElement;
+    let facing = true;
+    if (normal) {
+      const nw = this.v3(normal).transformDirection(this.content.matrixWorld);
+      facing = nw.dot(this.camera.position.clone().sub(w)) > 0;
+    }
+    return { x: (v.x + 1) / 2 * r.clientWidth, y: (1 - v.y) / 2 * r.clientHeight, behind: v.z > 1, facing };
+  }
+
+  getView(): { position: number[]; target: number[] } {
+    const inv = this.content.matrixWorld.clone().invert();
+    return { position: this.arr(this.camera.position.clone().applyMatrix4(inv)),
+             target: this.arr(this.controls.target.clone().applyMatrix4(inv)) };
+  }
+
+  setView(v: { position: number[]; target: number[] }) {
+    this.content.updateMatrixWorld(true);
+    this.camera.position.copy(this.v3(v.position).applyMatrix4(this.content.matrixWorld));
+    this.controls.target.copy(this.v3(v.target).applyMatrix4(this.content.matrixWorld));
+    const d = this.camera.position.distanceTo(this.controls.target);
+    this.camera.near = Math.max(1e-4, d / 1000);
+    this.camera.far = Math.max(d * 100, this.camera.far);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+  }
+
+  /** Size of the model in its own units (for "this is 120 mm" scale setting and marker sizes). */
+  modelSize(): number { return this.localBox.getSize(new THREE.Vector3()).length(); }
+
+  /** Draw (or clear, with null) the measurement: a line between two local points and two dots. */
+  setMeasure(a: number[] | null, b: number[] | null) {
+    this.marks.children.slice().forEach((c: any) => { this.marks.remove(c); c.geometry?.dispose(); c.material?.dispose(); });
+    if (!this.marks.parent) this.content.add(this.marks);
+    const r = this.modelSize() / 220;
+    const dot = (p: number[]) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf0b72f, depthTest: false }));
+      m.position.copy(this.v3(p));
+      m.renderOrder = 999;
+      this.marks.add(m);
+    };
+    if (a) dot(a);
+    if (b) dot(b);
+    if (a && b) {
+      const g = new THREE.BufferGeometry().setFromPoints([this.v3(a), this.v3(b)]);
+      const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xf0b72f, depthTest: false }));
+      line.renderOrder = 999;
+      this.marks.add(line);
+    }
   }
 
   screenshot(): string {

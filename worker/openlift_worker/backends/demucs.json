@@ -1,0 +1,103 @@
+{
+  "id": "demucs",
+  "title": "Demucs (stem separation)",
+  "summary": "Splits songs into vocals, drums, bass and other (or six parts with guitar and piano): karaoke tracks, remixes, rebalanced recordings.",
+  "category": "audio",
+  "capabilities": [
+    "stem-separation"
+  ],
+  "compute": [
+    "cuda",
+    "cpu"
+  ],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "unverified",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.2. The separation code was run here with an untrained model of the same architecture (real Demucs library, CPU); the GPU smoke test (`stems` case) is the first run with the real weights."
+  },
+  "upstream": [
+    {
+      "name": "Demucs (Alexandre Défossez, originally Meta AI)",
+      "url": "https://github.com/adefossez/demucs",
+      "version": "4.1.0",
+      "license": "MIT (code)"
+    },
+    {
+      "name": "Hybrid Transformer Demucs weights",
+      "url": "https://huggingface.co/adefossez/HTDemucs",
+      "version": "v4",
+      "license": "unclear (see notes)"
+    },
+    {
+      "name": "FFmpeg (imageio-ffmpeg static build)",
+      "url": "https://github.com/imageio/imageio-ffmpeg",
+      "version": "0.8.2",
+      "license": "BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0"
+    }
+  ],
+  "license": "MIT (code); weights: no clear licence",
+  "license_notes": "The code is MIT. The trained weights were described upstream as provided for research purposes and their Hugging Face pages now carry no licence, so their terms are unclear: fine for study and in-house work, check before publishing or selling separated tracks.",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 3,
+  "recommended_vram_gb": 6,
+  "python": "3.12",
+  "approx_install_gb": 5.5,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.6.0 (CUDA 12.4)",
+      "torch": "2.6.0",
+      "cuda": "cu124"
+    },
+    {
+      "type": "pip",
+      "title": "Demucs 4.1, audio libraries",
+      "packages": [
+        "demucs==4.1.0",
+        "numpy==2.3.5",
+        "scipy==1.16.3",
+        "soundfile==0.14.0",
+        "pyloudnorm==0.2.0",
+        "imageio-ffmpeg==0.8.2"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "htdemucs",
+      "title": "HTDemucs (4 stems)",
+      "repo": "adefossez/HTDemucs",
+      "size_gb": 0.08,
+      "license": "unclear",
+      "required": true,
+      "default": true
+    },
+    {
+      "id": "htdemucs-ft",
+      "title": "HTDemucs fine-tuned (4 stems, cleaner)",
+      "repo": "adefossez/HTDemucs-ft",
+      "size_gb": 0.32,
+      "license": "unclear",
+      "default": false
+    },
+    {
+      "id": "htdemucs-6s",
+      "title": "HTDemucs 6 stems (+ guitar, piano)",
+      "repo": "adefossez/HTDemucs-6s",
+      "size_gb": 0.06,
+      "license": "unclear",
+      "default": false
+    }
+  ],
+  "verify": "import torch, demucs; from demucs.apply import apply_model; from demucs.hf import hf_repo_name; print('demucs', demucs.__version__, 'cuda', torch.cuda.is_available())",
+  "notes": [
+    "A 4-minute song takes about 10 seconds on a 16 GB GPU and a few minutes on the CPU."
+  ]
+}

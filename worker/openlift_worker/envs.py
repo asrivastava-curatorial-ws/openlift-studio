@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import deque
@@ -128,7 +129,7 @@ class EnvManager:
 
     # ----------------------------------------------------------------- helpers
     def _base_env(self) -> dict[str, str]:
-        env = dict(os.environ)
+        env, _ = system.clean_env()  # no conda/venv activation or compiler overrides from the shell
         env.update({
             "UV_CACHE_DIR": str(self.paths.cache / "uv"),
             "UV_PYTHON_INSTALL_DIR": str(self.paths.python),
@@ -142,9 +143,6 @@ class EnvManager:
             "GIT_TERMINAL_PROMPT": "0",
             "PIP_DISABLE_PIP_VERSION_CHECK": "1",
         })
-        # Do not leak an activated virtualenv / conda env into child builds.
-        for k in ("VIRTUAL_ENV", "CONDA_PREFIX", "PYTHONHOME", "PYTHONPATH"):
-            env.pop(k, None)
         return env
 
     def _run(self, cmd: list[str], rep: Reporter, *, cwd: Path | None = None, env: dict | None = None,
@@ -218,6 +216,9 @@ class EnvManager:
         total = len(steps) + 2
         started = time.time()
         rep.progress(0.0, f"Creating Python {m.python} environment")
+        note = system.describe_removed(system.clean_env()[1])
+        if note:
+            rep.log(note)
         if env_dir.exists():
             shutil.rmtree(env_dir, ignore_errors=True)
         src.mkdir(parents=True, exist_ok=True)
@@ -285,7 +286,13 @@ class EnvManager:
         return cmd
 
     def _expand(self, value: str, ctx: dict) -> str:
-        return value.replace("{src}", str(ctx["src"]))
+        value = value.replace("{src}", str(ctx["src"]))
+        if "{cuda_arch}" in value:  # CMake form of this GPU's architecture, e.g. 8.6 -> 86
+            cc = self._gpu_cc()
+            value = value.replace("{cuda_arch}", str(int(round(cc * 10))) if cc else "native")
+        if "{build_jobs}" in value:
+            value = value.replace("{build_jobs}", str(system.auto_build_jobs(self.store.settings.max_build_jobs)))
+        return value
 
     # ------------------------------------------------------------- step types
     def _step_torch(self, st: Step, ctx: dict, rep: Reporter) -> None:
@@ -394,8 +401,46 @@ class EnvManager:
         if best:
             rep.log(f"Using CUDA toolkit {best['version']} at {best['cuda_home']}")
             ctx["cuda_home"] = best["cuda_home"]
+            if system.platform_key() == "linux":
+                ctx["cuda_host_cxx"] = self._check_nvcc(best, ctx["manifest"].title, rep)
             return
         raise InstallError(cuda_toolkit_help(ctx["manifest"].title, want, too_old))
+
+    def _check_nvcc(self, cuda: dict, title: str, rep: Reporter) -> str | None:
+        """Compile a few lines of CUDA with this toolkit before a long build (seconds), so a toolkit and C++
+        compiler that do not work together fail clearly here instead of deep inside CMake. Returns the host
+        C++ compiler to use when nvcc's default one does not work with it (None: the default works)."""
+        self.paths.cache.mkdir(parents=True, exist_ok=True)
+        work = Path(tempfile.mkdtemp(prefix="nvcc-check-", dir=str(self.paths.cache)))
+        try:
+            src = work / "check.cu"
+            src.write_text(NVCC_CHECK, "utf-8")
+            env = self._base_env()
+            env["PATH"] = str(Path(cuda["cuda_home"]) / "bin") + os.pathsep + env.get("PATH", "")
+            first = ""
+            for cxx in [None, *system.host_cxx_compilers()]:
+                cmd = [cuda["nvcc"], "-c", str(src), "-o", str(work / "check.o")] + (["-ccbin", cxx] if cxx else [])
+                try:
+                    r = subprocess.run(cmd, env=env, cwd=str(work), capture_output=True, text=True, timeout=300)
+                    out, code = (r.stdout or "") + (r.stderr or ""), r.returncode
+                except (OSError, subprocess.TimeoutExpired) as e:
+                    out, code = str(e), -1
+                if code == 0:
+                    rep.log(f"CUDA {cuda['version']} check: compiles with "
+                            + (f"{cxx} (the default C++ compiler does not work with this nvcc)" if cxx
+                               else "the system C++ compiler"))
+                    return cxx
+                first = first or out
+            lines = [ln.strip() for ln in first.splitlines() if ln.strip()]
+            errs = [ln for ln in lines if "error" in ln.lower()][:6] or lines[-6:]
+            raise InstallError(
+                f"The CUDA {cuda['version']} compiler at {cuda['cuda_home']} cannot compile a small test file with "
+                f"this PC's C++ compiler, so {title} cannot be built for the GPU:\n  " + "\n  ".join(errs) +
+                "\nInstall a newer CUDA 12 toolkit (Ubuntu 24.04: sudo apt install cuda-toolkit-12-6 from NVIDIA's "
+                "repository) or the C++ compiler it supports (sudo apt install g++-13), then retry. "
+                "Settings → CUDA toolkit chooses between several toolkits.")
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
 
     def _step_python(self, st: Step, ctx: dict, rep: Reporter) -> None:
         env = self._step_env(st, ctx)
@@ -417,10 +462,16 @@ class EnvManager:
             env["CUDA_HOME"] = ctx["cuda_home"]
             env["CUDA_PATH"] = ctx["cuda_home"]
             env["PATH"] = str(Path(ctx["cuda_home"]) / "bin") + os.pathsep + env["PATH"]
+            # CMake's enable_language(CUDA) and FindCUDAToolkit: exactly this toolkit, never another nvcc
+            env["CUDACXX"] = str(Path(ctx["cuda_home"]) / "bin" / ("nvcc.exe" if sys.platform == "win32" else "nvcc"))
+            env["CUDAToolkit_ROOT"] = ctx["cuda_home"]
+            if ctx.get("cuda_host_cxx"):  # the C++ compiler the nvcc check found to work with this toolkit
+                env["CUDAHOSTCXX"] = ctx["cuda_host_cxx"]
+                env["NVCC_CCBIN"] = ctx["cuda_host_cxx"]
             env.setdefault("TORCH_CUDA_ARCH_LIST", self._cuda_arch_list())
             env["MAX_JOBS"] = str(system.auto_build_jobs(self.store.settings.max_build_jobs))
             env.setdefault("FORCE_CUDA", "1")
-        env.update(st.env)
+        env.update({k: self._expand(v, ctx) for k, v in st.env.items()})
         return env
 
     # --------------------------------------------------------------- runtime
@@ -434,6 +485,7 @@ class EnvManager:
             "OPENLIFT_SRC": str(self.paths.backend_src(m.id)),
             "OPENLIFT_BACKEND": m.id,
             "VIRTUAL_ENV": str(self.paths.env_dir(m.id)),
+            "OPENLIFT_MODELS": str(self.paths.models),
             "HF_HOME": str(self.paths.hf_home),
             "HF_HUB_CACHE": str(self.paths.hf_hub_cache),
             "NUNIF_HOME": str(self.paths.nunif_home),
@@ -460,6 +512,16 @@ class EnvManager:
         for d in (self.paths.env_dir(m.id), self.paths.backend_src(m.id)):
             if d.exists():
                 shutil.rmtree(d, ignore_errors=True)
+
+
+# Compiled by _check_nvcc: glibc's stdlib.h/math.h through nvcc, the part of a CUDA build that fails when the
+# toolkit and the C++ compiler do not match (e.g. "'_Float32' does not name a type").
+NVCC_CHECK = """#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+__global__ void scale(float* x, float k) { x[threadIdx.x] = sqrtf(x[threadIdx.x]) * k; }
+int main() { std::printf("%d\\n", std::abs(-1)); return 0; }
+"""
 
 
 def cuda_toolkit_help(title: str, want: str, too_old: list[dict]) -> str:

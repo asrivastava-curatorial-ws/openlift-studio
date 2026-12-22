@@ -101,7 +101,8 @@ def main() -> int:
     except GatedRepoError:
         stop.set()
         emit({"type": "error", "code": "gated",
-              "message": f"{repo} is gated: accept its licence on huggingface.co and add your token in Settings."})
+              "message": f"{repo} is gated. Open https://huggingface.co/{repo}, accept its licence with your "
+                         "account, then save a read token in Settings → Hugging Face token and retry."})
         return 3
     except Exception as e:
         stop.set()

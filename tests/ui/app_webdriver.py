@@ -133,12 +133,13 @@ def main() -> int:
         if err:
             shot(d, "a01-boot-error")
             return 1
-        footer = lambda x: x.execute_script("return document.querySelector('.sidebar .footer').innerText")  # noqa: E731
-        WebDriverWait(d, 30).until(lambda x: "worker connected" in footer(x))
-        check("UI connected to the worker (events stream)", True)
-        cards = len(d.find_elements(By.CSS_SELECTOR, ".pipe-card"))
-        check("create page lists all tools", cards == 10, f"{cards}")
-        shot(d, "a02-create")
+        status = lambda x: x.execute_script("const s = document.querySelector('.statusbar'); return s ? s.innerText : ''")  # noqa: E731
+        WebDriverWait(d, 30).until(lambda x: "Ready" in status(x))
+        check("UI connected to the worker (status bar: Ready)", True)
+        WebDriverWait(d, 30).until(lambda x: x.find_elements(By.CSS_SELECTOR, ".tool-row"))
+        cards = len(d.find_elements(By.CSS_SELECTOR, ".tool-row"))
+        check("home lists all tools", cards == 29, f"{cards}")
+        shot(d, "a02-home")
 
         def nav(label: str):
             for n in d.find_elements(By.CSS_SELECTOR, ".sidebar .nav"):
@@ -148,13 +149,14 @@ def main() -> int:
                     return
             raise AssertionError(label)
 
-        nav("Models")
-        n = len(d.find_elements(By.CSS_SELECTOR, ".content .card"))
-        check("models page lists tools", n >= 12, f"{n}")
-        shot(d, "a03-models")
+        nav("Engines")
+        n = len(d.find_elements(By.CSS_SELECTOR, ".content .card")) - 1      # minus the "This PC" card
+        check("engines page lists every engine", n >= 22, f"{n}")
+        shot(d, "a03-engines")
         nav("Settings")
         check("settings page shows this computer", "Data folder" in d.find_element(By.CSS_SELECTOR, ".content").text)
-        nav("About")
+        d.find_element(By.XPATH, "//*[contains(@class,'sidebar')]//a[normalize-space()='About']").click()
+        time.sleep(0.8)
         check("about page", "OpenLift Studio" in d.find_element(By.CSS_SELECTOR, ".content").text)
 
         # viewer: the first splat result of a demo job, if the data folder has one
@@ -174,8 +176,64 @@ def main() -> int:
             errs = d.find_elements(By.CSS_SELECTOR, ".viewer .callout.err")
             check("splat viewer works in the desktop webview", not errs and spread(img) > 6,
                   errs[0].text if errs else f"std {spread(img):.1f}")
+            # 2.0: measure / hotspot tools sit under the viewer's controls (placed with ResizeObserver)
+            box = d.execute_script("""const r = (s) => { const e = document.querySelector(s); return e && e.getBoundingClientRect(); };
+              const c = r('.viewer .hud .panel.row'), t = r('.viewer .tool-bar');
+              return c && t ? [Math.round(c.bottom), Math.round(t.top)] : null;""")
+            check("viewer tools below the controls, not over them", bool(box) and box[1] >= box[0], str(box))
         else:
             print("(no demo jobs in the data folder: viewer check skipped)")
+
+        # 2.1: a song (tests/ui/audio_ui.py prepare <data dir>) in WebKitGTK: GStreamer plays and decodes it
+        nav("Library")
+        song = d.execute_script("""const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.includes('Song 1'));
+            if (!t) return false; t.dispatchEvent(new MouseEvent('dblclick', {bubbles: true})); return true;""")
+        if song:
+            try:
+                WebDriverWait(d, 30, poll_frequency=0.5).until(lambda x: x.execute_script(
+                    "const a = document.querySelector('.audio-view audio'); return !!a && a.readyState >= 1;"))
+                WebDriverWait(d, 30, poll_frequency=0.5).until(lambda x: x.execute_script(
+                    "const c = document.querySelector('.audio-view canvas.wave'); return !!c && c.dataset.state !== 'loading';"))
+                state = d.execute_script("""return {dur: document.querySelector('.audio-view audio').duration,
+                    wave: document.querySelector('.audio-view canvas.wave').dataset.state,
+                    lines: document.querySelectorAll('.audio-view .lyric-line').length};""")
+                shot(d, "a06-song")
+                check("song in the desktop webview: plays, waveform, timed lyrics",
+                      abs(state["dur"] - 8.0) < 0.2 and state["wave"] == "ready" and state["lines"] == 4, str(state))
+            except Exception as e:  # noqa: BLE001
+                shot(d, "a06-song")
+                check("song in the desktop webview: plays, waveform, timed lyrics", False, str(e)[:200])
+        else:
+            print("(no prepared song: see tests/ui/audio_ui.py prepare)")
+
+        # 2.2: narration with WebVTT captions, and a video with an .srt beside it, in WebKitGTK
+        nav("Library")
+        narr = d.execute_script("""const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.includes('Narration intro.kn'));
+            if (!t) return false; t.dispatchEvent(new MouseEvent('dblclick', {bubbles: true})); return true;""")
+        if narr:
+            try:
+                WebDriverWait(d, 30, poll_frequency=0.5).until(lambda x: x.execute_script(
+                    "return document.querySelectorAll('.audio-view .lyric-line').length === 2;"))
+                first_line = d.execute_script("return document.querySelector('.audio-view .lyric-line').innerText;")
+                check("narration in the desktop webview: Kannada captions from .vtt", "ಸ್ವಾಗತ" in first_line, first_line)
+            except Exception as e:  # noqa: BLE001
+                check("narration in the desktop webview: Kannada captions from .vtt", False, str(e)[:200])
+            nav("Library")
+            d.execute_script("""const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.includes('Talk with subtitles'));
+                if (t) t.dispatchEvent(new MouseEvent('dblclick', {bubbles: true}));""")
+            try:
+                WebDriverWait(d, 30, poll_frequency=0.5).until(lambda x: x.execute_script(
+                    "const v = document.querySelector('video[data-subtitles=yes]'); return !!v && v.textTracks.length > 0;"))
+                cue = d.execute_async_script("""const done = arguments[arguments.length - 1];
+                    const tr = document.querySelector('video').textTracks[0]; tr.mode = 'showing';
+                    let n = 0; const tick = () => { if (tr.cues && tr.cues.length) done(tr.cues[0].text);
+                      else if (++n > 60) done(''); else setTimeout(tick, 100); }; tick();""")
+                shot(d, "a07-subtitles")
+                check("video subtitles in the desktop webview (.srt beside it)", "Kalaburagi" in (cue or ""), cue or "")
+            except Exception as e:  # noqa: BLE001
+                check("video subtitles in the desktop webview (.srt beside it)", False, str(e)[:200])
+        else:
+            print("(no prepared narration: see tests/ui/audio_ui.py prepare)")
 
         # 1.2.0: Draco/Basis decoders are inside the app; files made elsewhere open in WebKitGTK
         wasm = d.execute_async_script("""
@@ -198,8 +256,8 @@ def main() -> int:
                 time.sleep(2)
                 img = shot(d, "a05-" + "".join(c if c.isalnum() else "-" for c in label))
                 errs = d.find_elements(By.CSS_SELECTOR, ".viewer .callout.err")
-                if errs and d.find_elements(By.XPATH, "//div[contains(@class,'callout')]//button[contains(., 'Open Models')]"):
-                    check(f"viewer, {label}: asks for its tool", "Models" in errs[0].text, errs[0].text[:120])
+                if errs and d.find_elements(By.XPATH, "//div[contains(@class,'callout')]//button[contains(., 'Open Engines')]"):
+                    check(f"viewer, {label}: asks for its tool", "Engines" in errs[0].text, errs[0].text[:120])
                 else:
                     check(f"viewer, {label}", not errs and spread(img) > 3, errs[0].text[:160] if errs else f"std {spread(img):.1f}")
                 nav("Jobs")

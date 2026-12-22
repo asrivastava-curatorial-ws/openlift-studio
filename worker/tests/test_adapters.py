@@ -74,3 +74,34 @@ def test_git_lfs_pointer_is_recognised(tmp_path):
     real = tmp_path / "real.glb"
     real.write_bytes(b"glTF\x02\x00\x00\x00" + b"\x00" * 64)
     assert ol.lfs_pointer(ptr) and not ol.lfs_pointer(real) and not ol.lfs_pointer(tmp_path / "missing.glb")
+
+
+def test_stage_progress_never_goes_back_with_several_bars():
+    ol = _load("_ol")
+    st = ol.StageProgress(0.2, 0.8)
+    seen = []
+    for bar in range(3):                                   # three bars, each 0 → 100 %
+        for i in range(0, 11):
+            pos = st.update(i / 10)
+            if pos is not None:
+                seen.append(pos)
+    assert seen == sorted(seen) and len(seen) > 20
+    assert seen[0] > 0.2 and seen[-1] < 0.8               # stays inside its stage
+    assert seen[-1] > 0.75                                  # and gets close to the end
+
+
+def test_cad_export_in_generators_uses_its_own_step_budget():
+    """TRELLIS.2's own triangle count (`faces`) must not become the STEP budget (1.2.0 smoke test:
+    a 282,658-facet STEP was written without simplification)."""
+    from openlift_worker import pipelines as P
+    for pid in ("image_to_mesh", "image_to_mesh_tripo", "photos_to_splat"):
+        pl = P.CATALOG[pid] if isinstance(P.CATALOG, dict) else next(x for x in P.CATALOG if x.id == pid)
+        prm = pl.resolve_params({"export_cad": True, "extract_mesh": True, "faces": 300_000})
+        assert prm["cad_faces"] == 40_000
+        cad = [s for s in pl.build({}, prm) if s.id == "cad"]
+        assert len(cad) == 1 and cad[0].params["faces"] == 40_000, pid
+        prm = pl.resolve_params({"export_cad": True, "extract_mesh": True, "cad_faces": 12_000})
+        assert [s for s in pl.build({}, prm) if s.id == "cad"][0].params["faces"] == 12_000
+    # the stand-alone tool keeps its own visible parameter
+    mc = next(x for x in (P.CATALOG.values() if isinstance(P.CATALOG, dict) else P.CATALOG) if x.id == "mesh_to_cad")
+    assert "cad_faces" not in [x.id for x in mc.params] and "faces" in [x.id for x in mc.params]

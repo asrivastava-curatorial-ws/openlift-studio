@@ -42,24 +42,36 @@ def ssim(img1, img2, window_size: int = 11):
 
 
 def load_images(views, downscale: int):
+    """Photos (uint8 tensors), intrinsics, and object masks when the capture was masked (else None)."""
     import torch
     from PIL import Image
-    imgs, Ks = [], []
+    imgs, Ks, masks = [], [], []
     for i, v in enumerate(views):
         with Image.open(v.path) as im:
             im = im.convert("RGB")
             K = v.K.copy()
+            size = (im.width, im.height)
             if downscale > 1:
                 w, h = max(1, im.width // downscale), max(1, im.height // downscale)
                 K[0] *= w / im.width
                 K[1] *= h / im.height
                 im = im.resize((w, h), Image.BICUBIC)
+                size = (w, h)
             arr = np.asarray(im, dtype=np.uint8).copy()
         imgs.append(torch.from_numpy(arr))
         Ks.append(torch.tensor(K, dtype=torch.float32))
+        mp = v.path.parent.parent / "masks" / f"{v.name}.png"
+        if mp.exists():
+            with Image.open(mp) as mk:
+                mk = mk.convert("L").resize(size, Image.NEAREST)
+                masks.append(torch.from_numpy((np.asarray(mk) >= 128).astype(np.uint8)))
+        else:
+            masks.append(None)
         if i % 10 == 0:
             _ol.progress(0.02 * i / len(views), f"Loading images {i}/{len(views)}")
-    return imgs, Ks
+    if any(m is None for m in masks):
+        masks = None
+    return imgs, Ks, masks
 
 
 def main() -> None:
@@ -98,7 +110,9 @@ def main() -> None:
     T = _scene.normalizing_transform(views, pts)
     views, pts = _scene.apply_transform(views, pts, T)
     scene_scale = _scene.scene_extent(views) * 1.1
-    imgs, Ks = load_images(views, downscale)
+    imgs, Ks, masks = load_images(views, downscale)
+    if masks is not None:
+        _ol.log("Masked capture: the background is trained as transparent (random background colour per step)")
     viewmats = [torch.tensor(v.w2c, dtype=torch.float32) for v in views]
     n_views = len(views)
     _ol.log(f"{n_views} views, {len(pts)} SfM points, scene scale {scene_scale:.3f}")
@@ -167,13 +181,18 @@ def main() -> None:
         pos += 1
         gt = imgs[i].to(device, non_blocking=True).float() / 255.0
         H, W = gt.shape[:2]
+        bg = None
+        if masks is not None:   # object only: outside the mask the splat must be see-through
+            bg = torch.rand(3, device=device)
+            m = masks[i].to(device, non_blocking=True).float()[..., None]
+            gt = gt * m + bg * (1.0 - m)
         sh_use = min(step // sh_interval, sh_degree)
         renders, alphas, info = rasterization(
             means=params["means"], quats=params["quats"], scales=torch.exp(params["scales"]),
             opacities=torch.sigmoid(params["opacities"]), colors=torch.cat([params["sh0"], params["shN"]], 1),
             viewmats=viewmats[i][None].to(device), Ks=Ks[i][None].to(device), width=W, height=H,
             sh_degree=sh_use, packed=False, absgrad=False, rasterize_mode=raster_mode,
-            near_plane=0.01, far_plane=1e10)
+            near_plane=0.01, far_plane=1e10, backgrounds=None if bg is None else bg[None])
         strategy.step_pre_backward(params, optimizers, state, step, info)
         img = renders[0]
         l1 = (img - gt).abs().mean()
@@ -215,11 +234,16 @@ def main() -> None:
         for i in idx:
             gt = imgs[i].to(device).float() / 255.0
             H, W = gt.shape[:2]
+            bg = None
+            if masks is not None:
+                bg = torch.zeros(3, device=device)
+                gt = gt * masks[i].to(device).float()[..., None]
             r, _, _ = rasterization(means=params["means"], quats=params["quats"], scales=torch.exp(params["scales"]),
                                     opacities=torch.sigmoid(params["opacities"]),
                                     colors=torch.cat([params["sh0"], params["shN"]], 1),
                                     viewmats=viewmats[i][None].to(device), Ks=Ks[i][None].to(device), width=W, height=H,
-                                    sh_degree=sh_degree, packed=False, rasterize_mode=raster_mode)
+                                    sh_degree=sh_degree, packed=False, rasterize_mode=raster_mode,
+                                    backgrounds=None if bg is None else bg[None])
             mse = ((r[0].clamp(0, 1) - gt) ** 2).mean().item()
             psnrs.append(-10 * math.log10(max(mse, 1e-10)))
     final = out_dir / "scene.ply"

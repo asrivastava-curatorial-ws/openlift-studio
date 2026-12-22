@@ -2,7 +2,13 @@
   "id": "iw3",
   "title": "2D → stereo 3D video (iw3)",
   "summary": "Converts ordinary videos and photos into side-by-side 3D (Full/Half SBS, VR180, anaglyph) for VR headsets like the Quest, using monocular depth.",
-  "category": "stereo",
+  "category": "video",
+  "capabilities": ["video-to-stereo", "image-to-stereo"],
+  "compute": ["cuda"],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "foss",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Video → full side-by-side stereo (55 frames)", "seconds": 7, "pipelines": ["stereo"]}]},
   "upstream": [
     {"name": "nunif / iw3", "url": "https://github.com/nagadomi/nunif", "version": "210578f (2026-11-26)", "license": "MIT"},
     {"name": "Depth Anything V2 Small / Video Depth Anything Small", "url": "https://github.com/DepthAnything", "version": "", "license": "Apache-2.0"}

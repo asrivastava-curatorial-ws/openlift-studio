@@ -65,7 +65,7 @@ def test_errors_are_clear(tmp_path):
     (tmp_path / "x.step").write_text("ISO-10303-21;")
     with pytest.raises(PreviewError) as e:
         svc.convert(str(tmp_path / "x.step"))
-    assert e.value.status == 409 and "Models" in e.value.message
+    assert e.value.status == 409 and "Engines" in e.value.message
     assert not list((tmp_path / "cache").glob("previews/*.spec.json"))
 
 

@@ -23,6 +23,7 @@ from .models import ModelError, ModelManager
 from .paths import AppPaths
 from .procs import Cancelled, ProcessFailed, run_streaming
 from .settings import SettingsStore
+from . import hardware
 from . import storage as storage_mod
 
 TERMINAL = {"succeeded", "failed", "cancelled", "interrupted"}
@@ -85,6 +86,9 @@ class Job:
     artifacts: list[dict] = field(default_factory=list)
     outputs: dict = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    # what made the results: app version, engines (recipe, pinned sources, model commits), hardware,
+    # peak memory and time. Filled when a pipeline job ends.
+    provenance: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -107,6 +111,18 @@ class StepError(Exception):
     pass
 
 
+
+def _folder_bytes(folder: Path) -> int:
+    """Size of a job folder; symbolic links (e.g. to the songs a style was learned from) count as links."""
+    total = 0
+    for root, _dirs, files in os.walk(folder, followlinks=False):
+        for f in files:
+            try:
+                total += os.lstat(os.path.join(root, f)).st_size
+            except OSError:
+                pass
+    return total
+
 class Engine:
     """Runs pipeline jobs (one at a time on the GPU queue) and install/download jobs (IO queue)."""
 
@@ -122,6 +138,8 @@ class Engine:
         self.bus = bus
         self.pipelines = pipelines or {}
         self.jobs: dict[str, Job] = {}
+        # extra context for adapters (annotations, where inputs came from); set by the server
+        self.spec_extras: Callable[[Job], dict] | None = None
         self._cancel: dict[str, threading.Event] = {}
         self._lock = threading.RLock()
         self._last_pub: dict[str, float] = {}
@@ -218,6 +236,9 @@ class Engine:
             specs.append(StepSpec(id="env", title=f"Install {m.title}", backend=m.id, internal="install_env",
                                   weight=max(1.0, m.approx_install_gb)))
         wanted = model_ids if model_ids is not None else [s.id for s in m.models if s.required or s.default]
+        # gated models last: without an accepted licence or a token they stop the job, so everything
+        # else is downloaded first (2.2.0: Parler's tokenizer was skipped after its gated model failed)
+        wanted = sorted(wanted, key=lambda mid: bool(m.model(mid).gated))
         for mid in wanted:
             spec = m.model(mid)
             if self.models.status(m, spec)["state"] != "ready":
@@ -302,6 +323,40 @@ class Engine:
             shutil.rmtree(self.paths.jobs / job_id, ignore_errors=True)
         self.bus.publish("job.deleted", {"id": job_id})
 
+    FINISHED = ("succeeded", "failed", "cancelled", "interrupted")
+
+    def cleanup(self, statuses: list[str] | None = None, older_than_days: float | None = None,
+                dry_run: bool = False) -> dict:
+        """Delete finished jobs and their folders in bulk (Jobs → Clean up).
+
+        Picks jobs whose status is in ``statuses`` (default: failed, cancelled, interrupted) and, with
+        ``older_than_days``, that were created before then. Running and queued jobs are never touched.
+        A House style job that succeeded is always kept: Text → Song reads the style from its folder.
+        With ``dry_run`` nothing is deleted; the answer says what would be.
+        """
+        wanted = set(statuses or ("failed", "cancelled", "interrupted")) & set(self.FINISHED)
+        cutoff = time.time() - float(older_than_days) * 86400 if older_than_days else None
+        chosen: list[Job] = []
+        kept_styles = 0
+        for job in list(self.jobs.values()):
+            if job.status not in wanted or (cutoff is not None and job.created > cutoff):
+                continue
+            if job.kind == "pipeline" and job.pipeline == "learn_style" and job.status == "succeeded":
+                kept_styles += 1
+                continue
+            chosen.append(job)
+        size = sum(_folder_bytes(Path(j.job_dir)) for j in chosen)
+        deleted = []
+        if not dry_run:
+            for j in chosen:
+                try:
+                    self.delete(j.id)
+                    deleted.append(j.id)
+                except (KeyError, StepError):  # started again or deleted meanwhile
+                    pass
+        return {"count": len(chosen) if dry_run else len(deleted), "bytes": size, "kept_styles": kept_styles,
+                "ids": [j.id for j in chosen] if dry_run else deleted, "dry_run": dry_run}
+
     def rerun(self, job_id: str) -> Job:
         old = self.jobs[job_id]
         if old.kind == "maintenance":
@@ -378,6 +433,12 @@ class Engine:
         self._publish(job, force=True)
         fh, log = self._log_writer(job)
         log(f"=== {job.title} ({job.id}) started {time.strftime('%Y-%m-%d %H:%M:%S')}")
+        sampler = None
+        if job.kind == "pipeline":
+            try:
+                sampler = hardware.PeakSampler(self.store.settings.gpu_index).start()
+            except Exception:  # pragma: no cover - monitoring must never stop a job
+                sampler = None
         try:
             for step in job.steps:
                 if cancel.is_set():
@@ -433,6 +494,11 @@ class Engine:
             for s in job.steps:
                 if s.status == "pending" and job.status != "succeeded":
                     s.status = "skipped"
+            if job.kind == "pipeline":
+                try:
+                    job.provenance = self._provenance(job, sampler.stop() if sampler else {})
+                except Exception as e:  # pragma: no cover
+                    log(f"(could not record provenance: {e})")
             log(f"=== finished: {job.status} in {job.ended - (job.started or job.ended):.1f}s")
             fh.close()
             self._save(job, force=True)
@@ -480,7 +546,7 @@ class Engine:
         job.outputs["storage"] = report.target
         if report.needs_reinstall:
             job.warnings.append("These tools did not pass their check in the new place and need a reinstall "
-                                "(Models page → Reinstall): " + ", ".join(report.needs_reinstall))
+                                "(Engines → Reinstall): " + ", ".join(report.needs_reinstall))
         for w in report.warnings or []:
             job.warnings.append(w)
 
@@ -491,13 +557,42 @@ class Engine:
         self.models.download(m, spec, rep)
 
     # --- adapter steps
+    def _provenance(self, job: Job, peak: dict) -> dict:
+        """App version, engines with their recipe and pinned sources, model commits, hardware, peak
+        memory and time: enough to say exactly what made a result."""
+        from . import __version__
+        engines: dict = {}
+        for bid in sorted({s.backend for s in job.steps if s.backend}):
+            m = self.manifests.get(bid)
+            if m is None:
+                continue
+            stamp = (self.envs.read_stamp(m) or {}) if not m.external else {}
+            models = {}
+            for s in job.steps:
+                if s.backend != bid:
+                    continue
+                for mid in s.models:
+                    rec = self.models._state.get(self.models.key(bid, mid)) or {}
+                    models[mid] = {k: rec[k] for k in ("repo", "commit") if rec.get(k)}
+            engines[bid] = {"title": m.title, "recipe": stamp.get("fingerprint"),
+                            "sources": {(st.dest or Path(st.url or "").stem): st.rev for st in m.steps
+                                        if st.type == "git" and st.url},
+                            "models": models, "licence": m.licence_class or ("non-commercial" if m.non_commercial else "")}
+        try:
+            hw = hardware.summary(hardware.profile(self.paths.root, self.paths.storage, self.store.settings.gpu_index))
+        except Exception:  # pragma: no cover
+            hw = {}
+        return {"app": __version__, "engines": engines, "hardware": hw, "peak": peak,
+                "seconds": round((job.ended or time.time()) - (job.started or time.time()), 1),
+                "status": job.status}
+
     def _step_adapter(self, job: Job, step: StepState, cancel: threading.Event, log) -> None:
         m = self.manifests[step.backend]
         if not self.envs.is_ready(m) and not m.external:
             if self.envs.status(m)["state"] == "outdated":
                 raise StepError(f"{m.title} needs an update: its install recipe changed since it was installed. "
-                                f"Open Models → {m.title} → Update (downloads are reused from the cache).")
-            raise StepError(f"{m.title} is not installed. Open Models → {m.title} → Install.")
+                                f"Open Engines → {m.title} → Update (downloads are reused from the cache).")
+            raise StepError(f"{m.title} is not installed. Open Engines → {m.title} → Install.")
         missing = [] if m.external else self.envs.missing_top_up(m)
         if missing:
             log(f"Adding {', '.join(missing)} to {m.title} (a small fix to its recipe; no rebuild)")
@@ -517,7 +612,7 @@ class Engine:
         for mid in step.models:
             spec = m.model(mid)
             if self.models.status(m, spec)["state"] != "ready":
-                raise StepError(f"Model not downloaded: {spec.title}. Open Models → {m.title}.")
+                raise StepError(f"Model not downloaded: {spec.title}. Open Engines → {m.title}.")
             model_paths[mid] = self.models.snapshot_path(m.id, mid)
         step_dir = Path(job.job_dir) / "steps" / step.id
         step_dir.mkdir(parents=True, exist_ok=True)
@@ -528,8 +623,17 @@ class Engine:
             "models": model_paths, "backend_src": str(self.paths.backend_src(m.id)),
             "settings": {"lichtfeld_path": s.lichtfeld_path, "gpu_index": s.gpu_index},
             "paths": {"models": str(self.paths.models), "hf_cache": str(self.paths.hf_hub_cache),
-                      "nunif_home": str(self.paths.nunif_home)},
+                      "nunif_home": str(self.paths.nunif_home), "voices": str(self.paths.voices)},
+            # Python of every installed tool, for adapters that hand work to another tool (Text → CAD
+            # writes the program in the llm environment and builds it in the cad one).
+            "pythons": {bid: str(self.paths.env_python(bid)) for bid, man in self.manifests.items()
+                        if not man.external and self.paths.env_python(bid).exists()},
         }
+        if self.spec_extras is not None:
+            try:
+                spec.update(self.spec_extras(job))
+            except Exception as e:  # noqa: BLE001 - context is a help, never a reason to fail a step
+                log(f"(adapter context unavailable: {e})", False)
         spec_path = step_dir / "spec.json"
         spec_path.write_text(json.dumps(spec, indent=1), "utf-8")
         env = self.envs.runtime_env(backend_for_env)

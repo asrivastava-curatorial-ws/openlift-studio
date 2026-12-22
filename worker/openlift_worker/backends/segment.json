@@ -1,0 +1,83 @@
+{
+  "id": "segment",
+  "title": "Background masking (AI, ISNet)",
+  "summary": "Finds the object in each capture photo so cluttered backgrounds and rooms stay out of object scans. ISNet (DIS) salient-object model on ONNX Runtime; runs on the CPU, about 1–2 s per photo.",
+  "category": "reconstruction",
+  "capabilities": [
+    "mask"
+  ],
+  "compute": [
+    "cpu"
+  ],
+  "min_ram_gb": 4,
+  "recommended_ram_gb": 8,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.0; checked on synthetic turntable photos (median IoU 0.94)."
+  },
+  "upstream": [
+    {
+      "name": "ONNX Runtime",
+      "url": "https://github.com/microsoft/onnxruntime",
+      "version": "1.32.0",
+      "license": "MIT"
+    },
+    {
+      "name": "OpenCV (headless)",
+      "url": "https://github.com/opencv/opencv-python",
+      "version": "5.1.0.95",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "DIS / ISNet (model architecture and weights)",
+      "url": "https://github.com/xuebinqin/DIS",
+      "version": "isnet-general-use",
+      "license": "Apache-2.0"
+    }
+  ],
+  "license": "MIT (ONNX Runtime) + Apache-2.0 (ISNet weights)",
+  "license_notes": "",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 0,
+  "recommended_vram_gb": 0,
+  "python": "3.12",
+  "approx_install_gb": 0.3,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "ONNX Runtime, OpenCV",
+      "packages": [
+        "onnxruntime==1.32.0",
+        "numpy>=1.26,<2.3",
+        "opencv-python-headless==5.1.0.95",
+        "pillow==12.3.0"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "isnet-general",
+      "title": "ISNet general-use (salient object)",
+      "kind": "adapter",
+      "adapter": "fetch_url",
+      "adapter_args": {
+        "url": "https://github.com/danielgatis/rembg/releases/download/v0.0.0/isnet-general-use.onnx",
+        "sha256": "60920e99c45464f2ba57bee2ad08c919a52bbf852739e96947fbb4358c0d964a",
+        "file": "isnet-general-use.onnx",
+        "folder": "segment"
+      },
+      "size_gb": 0.18,
+      "license": "Apache-2.0"
+    }
+  ],
+  "verify": "import onnxruntime, cv2; print('onnxruntime', onnxruntime.__version__, 'opencv', cv2.__version__)",
+  "notes": [
+    "For plain backdrops (turntable, photo tent) no model is needed: choose ‘Remove a plain backdrop’."
+  ]
+}

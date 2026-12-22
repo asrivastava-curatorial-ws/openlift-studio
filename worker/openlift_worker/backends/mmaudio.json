@@ -1,0 +1,190 @@
+{
+  "id": "mmaudio",
+  "title": "MMAudio (sound effects)",
+  "summary": "Sound effects and ambiences from a description, or a matching soundtrack for a silent video — footsteps, machines, water, crowds — in time with the picture.",
+  "category": "audio",
+  "capabilities": [
+    "text-to-audio",
+    "video-to-audio"
+  ],
+  "compute": [
+    "cuda"
+  ],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "non-commercial",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.2. Built against MMAudio's code (pinned commit) and tested here with a scripted stand-in; the GPU smoke test (`sfx` case) is the first real run."
+  },
+  "upstream": [
+    {
+      "name": "MMAudio (Ho Kei Cheng et al., CVPR 2025)",
+      "url": "https://github.com/hkchengrex/MMAudio",
+      "version": "974010a",
+      "license": "MIT (code); CC BY-NC 4.0 (weights)"
+    },
+    {
+      "name": "DFN5B CLIP ViT-H/14 (Apple)",
+      "url": "https://huggingface.co/apple/DFN5B-CLIP-ViT-H-14-384",
+      "version": "main",
+      "license": "Apple AMLR (research)"
+    },
+    {
+      "name": "BigVGAN v2 (NVIDIA)",
+      "url": "https://huggingface.co/nvidia/bigvgan_v2_44khz_128band_512x",
+      "version": "main",
+      "license": "MIT"
+    },
+    {
+      "name": "Synchformer (Iashin et al.)",
+      "url": "https://github.com/v-iashin/Synchformer",
+      "version": "MMAudio v0.1 release",
+      "license": "MIT"
+    },
+    {
+      "name": "FFmpeg (imageio-ffmpeg static build)",
+      "url": "https://github.com/imageio/imageio-ffmpeg",
+      "version": "0.8.2",
+      "license": "BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0"
+    }
+  ],
+  "license": "MIT (code); CC BY-NC 4.0 (MMAudio weights); Apple AMLR research licence (CLIP encoder)",
+  "license_notes": "Non-commercial: MMAudio's weights are CC BY-NC 4.0 and its CLIP encoder is under Apple's research licence. Fine for museum exhibits, education and research; not for sale or paid client work.",
+  "platforms": [
+    "linux"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 8,
+  "recommended_vram_gb": 12,
+  "python": "3.11",
+  "approx_install_gb": 8.0,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.6.0 (CUDA 12.4)",
+      "torch": "2.6.0",
+      "torchvision": "0.21.0",
+      "torchaudio": "2.6.0",
+      "cuda": "cu124"
+    },
+    {
+      "type": "git",
+      "title": "MMAudio source (pinned)",
+      "url": "https://github.com/hkchengrex/MMAudio.git",
+      "rev": "974010a026c731054592d8f777218bd9d85a6c24",
+      "dest": "MMAudio"
+    },
+    {
+      "type": "pip",
+      "title": "MMAudio's inference dependencies",
+      "packages": [
+        "setuptools>=69,<80",
+        "open_clip_torch==3.2.0",
+        "timm==1.0.25",
+        "av==16.1.0",
+        "librosa==0.11.0",
+        "huggingface_hub==1.4.1",
+        "omegaconf==2.3.0",
+        "torchdiffeq==0.2.5",
+        "einops==0.8.1",
+        "colorlog==6.9.0",
+        "requests==2.32.5",
+        "tqdm==4.67.1",
+        "pillow==11.3.0",
+        "numpy==2.0.2",
+        "scipy==1.14.1",
+        "soundfile==0.13.1",
+        "pyloudnorm==0.1.1",
+        "imageio-ffmpeg==0.8.2"
+      ]
+    },
+    {
+      "type": "pip",
+      "title": "MMAudio",
+      "packages": [
+        "{src}/MMAudio"
+      ],
+      "no_deps": true
+    }
+  ],
+  "models": [
+    {
+      "id": "mmaudio-large-44k-v2",
+      "title": "MMAudio large 44.1 kHz v2",
+      "repo": "hkchengrex/MMAudio",
+      "allow_patterns": [
+        "weights/mmaudio_large_44k_v2.pth"
+      ],
+      "size_gb": 4.12,
+      "license": "CC-BY-NC-4.0",
+      "required": true,
+      "default": true
+    },
+    {
+      "id": "mmaudio-vae-44k",
+      "title": "MMAudio audio autoencoder (44.1 kHz)",
+      "kind": "adapter",
+      "adapter": "fetch_url",
+      "adapter_args": {
+        "url": "https://github.com/hkchengrex/MMAudio/releases/download/v0.1/v1-44.pth",
+        "file": "v1-44.pth",
+        "folder": "mmaudio",
+        "md5": "fab020275fa44c6589820ce025191600"
+      },
+      "size_gb": 1.22,
+      "license": "CC-BY-NC-4.0",
+      "required": true,
+      "default": true
+    },
+    {
+      "id": "mmaudio-synchformer",
+      "title": "Synchformer (keeps sound in time with the picture)",
+      "kind": "adapter",
+      "adapter": "fetch_url",
+      "adapter_args": {
+        "url": "https://github.com/hkchengrex/MMAudio/releases/download/v0.1/synchformer_state_dict.pth",
+        "file": "synchformer_state_dict.pth",
+        "folder": "mmaudio",
+        "md5": "5b2f5594b0730f70e41e549b7c94390c"
+      },
+      "size_gb": 0.95,
+      "license": "MIT",
+      "required": true,
+      "default": true
+    },
+    {
+      "id": "dfn5b-clip",
+      "title": "DFN5B CLIP ViT-H/14 384 (Apple)",
+      "repo": "apple/DFN5B-CLIP-ViT-H-14-384",
+      "allow_patterns": [
+        "open_clip_config.json",
+        "open_clip_pytorch_model.bin",
+        "LICENSE"
+      ],
+      "size_gb": 3.95,
+      "license": "Apple AMLR (research)",
+      "required": true,
+      "default": true
+    },
+    {
+      "id": "bigvgan-v2-44k",
+      "title": "BigVGAN v2 vocoder 44 kHz (NVIDIA)",
+      "repo": "nvidia/bigvgan_v2_44khz_128band_512x",
+      "allow_patterns": [
+        "config.json",
+        "bigvgan_generator.pt",
+        "LICENSE"
+      ],
+      "size_gb": 0.49,
+      "license": "MIT",
+      "required": true,
+      "default": true
+    }
+  ],
+  "verify": "import torch, mmaudio, open_clip; from mmaudio.eval_utils import ModelConfig, generate, load_video; from mmaudio.model.networks import get_my_mmaudio; print('torch', torch.__version__, torch.cuda.is_available())",
+  "notes": [
+    "About 6 GB of GPU memory in half precision.",
+    "Trained on 8-second clips: longer sounds and videos are made in overlapping 8-second pieces joined with crossfades."
+  ]
+}

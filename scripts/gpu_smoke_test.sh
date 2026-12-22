@@ -8,7 +8,9 @@
 # Close the app while this runs (one GPU queue).
 #
 #   scripts/gpu_smoke_test.sh                  # all pipelines
-#   scripts/gpu_smoke_test.sh splat stereo     # only some: splat trellis tripo triposplat stereo 4d cad cadrille game rig
+#   scripts/gpu_smoke_test.sh splat stereo     # only some: splat mask trellis tripo triposplat stereo 4d cad cadrille
+#                                              #   textcad game rig exhibit archive svg song songedit
+#                                              #   audio tts subtitles stems sfx style voices
 #   HF_TOKEN=hf_xxx scripts/gpu_smoke_test.sh  # token for TRELLIS.2's gated DINOv3 (or save it in Settings)
 #
 # Needs: uv (or the app's bundled openlift-uv), git, ffmpeg. First run downloads ~120 GB of
@@ -52,32 +54,41 @@ echo "storage folder: $STORAGE (tools, weights, caches, results)"
 echo "test data:      $WORK"; echo "log:            $LOG"
 df -h "$STORAGE" | tail -n1 | awk '{print "free there:     " $4}'
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader | tee -a "$LOG"
+if [ -n "${CONDA_PREFIX:-}" ] || [ -n "${VIRTUAL_ENV:-}" ]; then
+  echo "note: a conda/virtual environment is active (${CONDA_DEFAULT_ENV:-${VIRTUAL_ENV:-}}); OpenLift ignores it" \
+    "(its compilers, CUDA and Python) for installs and jobs." | tee -a "$LOG"
+fi
 
 ol() { "$UV" run --quiet --project "$ROOT/worker" --frozen --python 3.12 python -m openlift_worker \
          --data-dir "$DATA" --adapters-dir "$ROOT/adapters" --uv "$UV" "$@"; }
 want() { [ ${#SELECTED[@]} -eq 0 ] && return 0; local s; for s in "${SELECTED[@]}"; do [ "$s" = "$1" ] && return 0; done; return 1; }
 
-ensure() {  # ensure <backend>: install env + default weights if not installed yet
-  local state
+ensure() {  # ensure <backend>: install env + default weights if not installed yet; fails if either fails
+  local state out rc
+  WHY=""; GATED=""
   state="$(ol backends 2>/dev/null | awk -v b="$1" '$1 == b {print $2}')"
+  out="$(mktemp)"
   if [ "$state" = "installed" ] || [ "$state" = "ready" ]; then
-    ol install "$1" --models-only >>"$LOG" 2>&1 || true   # fetch any missing default weights
-    return 0
-  fi
-  if [ "$state" = "outdated" ]; then
-    echo "== updating $1 (its install recipe changed in this version; reuses downloads from the cache)"
+    ol install "$1" --models-only >"$out" 2>&1; rc=$?   # fetch any missing default weights
+    cat "$out" >>"$LOG"
+    if [ $rc -eq 0 ] || grep -q "is already installed with its models" "$out"; then rm -f "$out"; return 0; fi
   else
-    echo "== installing $1 (first time only)"
+    if [ "$state" = "outdated" ]; then
+      echo "== updating $1 (its install recipe changed in this version; reuses downloads from the cache)"
+    else
+      echo "== installing $1 (first time only)"
+    fi
+    ol install "$1" 2>&1 | tee -a "$LOG" "$out" | { grep --line-buffered -E "^\[|error" || true; }
+    rc=${PIPESTATUS[0]}
+    state="$(ol backends 2>/dev/null | awk -v b="$1" '$1 == b {print $2}')"
+    if [ $rc -eq 0 ] && { [ "$state" = "installed" ] || [ "$state" = "ready" ]; }; then rm -f "$out"; return 0; fi
   fi
-  local out; out="$(mktemp)"
-  ol install "$1" 2>&1 | tee -a "$LOG" "$out" | grep --line-buffered -E "^\[|error" || true
-  state="$(ol backends 2>/dev/null | awk -v b="$1" '$1 == b {print $2}')"
-  if [ "$state" = "installed" ] || [ "$state" = "ready" ]; then rm -f "$out"; return 0; fi
   # why it failed, for the summary: the first compiler/pip error, else the job's last message
   WHY="$(sed -n '/^First errors:/,/^Last output:/p' "$out" | grep -m1 -iE 'error[: ]|fatal' | grep -v '^First errors:' | cut -c1-200)"
   [ -n "$WHY" ] || WHY="$(sed -nE 's/^\[ *[0-9.]+%\] failed +//p' "$out" | tail -n1 | cut -c1-200)"
   if grep -qiE "is gated|gated repo|401 Client Error" "$out"; then
-    WHY="$WHY (gated model: accept its licence on huggingface.co, then set HF_TOKEN or save a token in Settings)"
+    GATED="$(grep -m1 -oE 'https://huggingface.co/[A-Za-z0-9._/-]+' "$out")"
+    WHY="$WHY (gated model: accept its licence${GATED:+ at $GATED}, then save a read token in Settings → Hugging Face token or set HF_TOKEN)"
   fi
   rm -f "$out"
   return 1
@@ -120,11 +131,21 @@ fi
 
 # ---------------------------------------------------------------- pipelines
 MESH=""
+SPLAT=""
 if want splat; then
   ensure sfm && ensure gsplat && ensure cad && ensure blender || install_failed "sfm/gsplat/cad/blender"
   run "photos → splat + mesh + CAD + Godot asset + FBX" photos_to_splat -i media="$PHOTOS" \
     -p quality=preview -p extract_mesh=true -p export_cad=true -p target_size_mm=2000 \
-    -p game_ready=true -p game_engine=godot -p real_size_m=20 -p fbx=true && MESH="$(artifact mesh 'outputs/mesh.glb')"
+    -p game_ready=true -p game_engine=godot -p real_size_m=20 -p fbx=true && MESH="$(artifact mesh 'outputs/mesh.glb')" \
+    && SPLAT="$(artifact splat 'outputs/scene.ply')"
+fi
+
+if want mask; then
+  # background removal with the AI model (ONNX Runtime, CPU), then masked camera solving and training
+  if ensure segment && ensure sfm && ensure gsplat; then
+    run "photos → splat with AI background removal" photos_to_splat -i media="$PHOTOS" -p quality=preview -p background=ai \
+      && [ -z "$SPLAT" ] && SPLAT="$(artifact splat 'outputs/scene.ply')"   # splat finishing can use this one
+  else install_failed segment; fi
 fi
 
 # one object photo for the single-image tools (an example image from TripoSG's repository)
@@ -188,10 +209,190 @@ if want cadrille; then
   else install_failed cadrille; fi
 fi
 
+if want textcad; then
+  # Text → CAD: llama.cpp is compiled for this GPU on first install (about 5–15 min), then the 7B coder
+  # model writes a CadQuery program that the CAD tools build and check.
+  if ensure llm && ensure cad; then
+    run "text → CAD part (local AI, Qwen2.5-Coder 7B)" text_to_cad \
+      -p "prompt=A mounting plate 120 x 80 x 6 mm with a 2 mm chamfer on its four vertical corner edges, four 6.5 mm through holes 10 mm in from each corner, and a 40 mm through hole in the middle." \
+      -p model=qwen25-coder-7b -p attempts=4
+  else install_failed llm; fi
+fi
+
 if want game; then
   if [ -n "$MESH" ]; then
     ensure cad && ensure blender && run "mesh → Unreal asset + FBX" game_ready -i mesh="$MESH" -p game_engine=unreal -p fbx=true -p real_size_m=1.5
   else RESULTS+=("SKIP  mesh → game asset (no mesh to use)"); fi
+fi
+
+if want exhibit || want archive; then
+  if [ -z "$MESH" ] && ensure cad; then
+    MESH="$WORK/test_mesh.glb"
+    [ -f "$MESH" ] || "$STORAGE/envs/cad/bin/python" -c "import numpy as np, trimesh; m=trimesh.creation.icosphere(4, radius=0.5); m.visual.vertex_colors=(np.c_[m.vertices*0.9+0.5, np.ones(len(m.vertices))]*255).clip(0,255).astype('uint8'); m.export('$MESH')" 2>>"$LOG" || MESH=""
+  fi
+fi
+
+if want exhibit; then
+  if ensure cad; then
+    run "scan optimiser (web: decimate, bake, Draco + WebP, LODs)" scan_optimise -i mesh="$MESH" -p preset=web \
+      && OPT="$(artifact mesh '_web\.glb$')"
+    if [ -n "$SPLAT" ]; then
+      run "splat finishing (floaters, crop, SPZ)" splat_finish -i splat="$SPLAT" -p crop=auto
+    else RESULTS+=("SKIP  splat finishing (no splat: run the splat or mask case too)"); fi
+    run "exhibit packager (kiosk + WebXR, 3 languages)" exhibit_package -i model="${OPT:-$MESH}" -p prepare=false \
+      -p "title_en=Smoke test object" -p "title_hi=परीक्षण वस्तु" -p "title_kn=ಪರೀಕ್ಷಾ ವಸ್ತು" -p languages=en+hi+kn
+  else install_failed cad; fi
+fi
+
+if want archive; then
+  ensure cad && run "archival package (BagIt + report)" archive -i files="$MESH" -p "title=Smoke test object" \
+    -p identifier=SMOKE-0001 -p "institution=OpenLift smoke test"
+fi
+
+if want svg; then
+  if ensure vector; then
+    run "image → SVG (VTracer)" image_to_svg -i image="$IMG" -p preset=illustration
+  else install_failed vector; fi
+  if ensure llm; then
+    run "text → SVG (local AI, Qwen2.5-Coder 7B)" text_to_svg \
+      -p "prompt=A museum direction sign, 3:1, dark green, white arrow pointing left and the words 'Space Gallery'" \
+      -p model=qwen25-coder-7b -p attempts=3
+  else install_failed llm; fi
+fi
+
+if want song || want songedit; then
+  # ACE-Step 1.5: about 10 GB of weights on first install; songs take seconds to a minute on a 16 GB card
+  if ensure acestep; then
+    run "text → song (ACE-Step 1.5: Hindi + English lyrics, 30 s, 2 versions)" text_to_song -p mode=lyrics \
+      -p "prompt=gentle folk lullaby, soft female vocals, acoustic guitar, tabla" \
+      -p $'lyrics=[Verse]\nतारों की छाँव में सो जा\nचंदा मामा गाए लोरी\n[Chorus]\nSleep now, little one\nThe stars will keep you warm' \
+      -p language=hi -p duration=30 -p variants=2 && SONG="$(artifact audio '\.wav$')"
+    run "text → song from a description (the planner writes the lyrics)" text_to_song -p mode=describe \
+      -p "prompt=An upbeat English song for children about the planets of the solar system" -p duration=45 -p variants=1
+    run "text → instrumental (exhibit loop, fades)" text_to_song -p mode=instrumental \
+      -p "prompt=calm ambient soundscape for a science museum gallery, soft synth pads, piano" -p duration=60 \
+      -p variants=1 -p fade_in=2 -p fade_out=4 -p format=mp3
+    if want songedit; then
+      if [ -n "$SONG" ]; then
+        run "song editing: extend by 15 s" song_edit -i song="$SONG" -p edit=extend -p extend_seconds=15 -p variants=1
+        run "song editing: restyle (cover)" song_edit -i song="$SONG" -p edit=cover \
+          -p "prompt=jazz piano trio, brushed drums, warm female vocals" -p strength=0.7 -p variants=1
+        run "song editing: redo 10–20 s" song_edit -i song="$SONG" -p edit=repaint -p start=10 -p end=20 -p variants=1
+      else RESULTS+=("SKIP  song editing (the first song failed)"); fi
+    fi
+  else install_failed acestep; fi
+fi
+
+# ---------------------------------------------------------------- 2.2 audio suite
+AUD="$WORK/audio"; mkdir -p "$AUD"
+if want audio || want tts || want subtitles || want stems || want sfx || want style || want voices; then
+  # test media made by ffmpeg: 20 s of "music" with timed lyrics, a 10 s silent clip, a 22 s silent clip
+  [ -s "$AUD/music.wav" ] || ffmpeg -loglevel error -y -f lavfi -i "sine=frequency=220:duration=20" -f lavfi \
+    -i "sine=frequency=330:duration=20" -f lavfi -i "sine=frequency=60:duration=20" \
+    -filter_complex "[0][1][2]amix=inputs=3,volume=2,aformat=channel_layouts=stereo" "$AUD/music.wav"
+  printf '[ti:Smoke test]\n[00:01.00]Welcome to the museum of science\n[00:06.00]विज्ञान संग्रहालय में स्वागत\n[00:11.00]ವಿಜ್ಞಾನ ವಸ್ತುಸಂಗ್ರಹಾಲಯಕ್ಕೆ ಸ್ವಾಗತ\n[00:16.00]Thank you for visiting\n' > "$AUD/music.lrc"
+  [ -s "$AUD/clip.mp4" ] || ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=25" -t 10 \
+    -c:v libx264 -pix_fmt yuv420p "$AUD/clip.mp4"
+  [ -s "$AUD/long.mp4" ] || ffmpeg -loglevel error -y -f lavfi -i "testsrc2=size=1280x720:rate=25" -t 22 \
+    -c:v libx264 -pix_fmt yuv420p "$AUD/long.mp4"
+fi
+VOICE=""
+if want tts || want subtitles || want audio || want voices; then
+  if ensure kokoro; then
+    run "narration (Kokoro, English, CPU)" text_to_speech -p engine=kokoro -p language=en -p accent=american \
+      -p $'prompt=Welcome to the Visvesvaraya Industrial and Technological Museum. This steam engine was built in 1923.\n\nIt pulled trains between Bangalore and Mysore for forty years.' \
+      && VOICE="$(artifact audio '\.wav$')"
+    run "narration (Kokoro, Hindi, male)" text_to_speech -p engine=kokoro -p language=hi -p voice=male \
+      -p "prompt=विश्वेश्वरय्या औद्योगिक एवं प्रौद्योगिकी संग्रहालय में आपका स्वागत है।" -p format=mp3
+  else install_failed kokoro; fi
+  if want tts; then
+    # Indic Parler-TTS is gated: accept AI4Bharat's terms on huggingface.co and save a token in Settings (or HF_TOKEN)
+    if ensure parler; then
+      run "narration (Indic Parler-TTS, Kannada, GPU)" text_to_speech -p engine=parler -p language=kn -p voice=female \
+        -p "prompt=ವಿಶ್ವೇಶ್ವರಯ್ಯ ಕೈಗಾರಿಕಾ ಮತ್ತು ತಾಂತ್ರಿಕ ವಸ್ತುಸಂಗ್ರಹಾಲಯಕ್ಕೆ ಸುಸ್ವಾಗತ. ಈ ಉಗಿ ಎಂಜಿನ್ ೧೯೨೩ರಲ್ಲಿ ನಿರ್ಮಿಸಲಾಯಿತು."
+      run "narration (Indic Parler-TTS, Indian English and Hindi voices)" text_to_speech -p engine=parler -p language=en \
+        -p voice=male -p tone=calm -p "prompt=This engine pulled trains between Bangalore and Mysore for forty years."
+    elif [ -n "$GATED" ]; then
+      RESULTS+=("SKIP  Indic narration (Parler-TTS): its model is gated. Accept AI4Bharat's terms at $GATED, save a read token in Settings → Hugging Face token (or export HF_TOKEN=...), then rerun: $0 tts")
+    else install_failed parler; fi
+  fi
+fi
+if want audio; then
+  if ensure audiotools; then
+    run "kiosk-ready audio (−16 LUFS, MP3) incl. a video's sound" audio_finish -i audio="$AUD/music.wav" \
+      -i audio="$AUD/clip.mp4" ${VOICE:+-i audio="$VOICE"} -p preset=kiosk -p format=mp3
+    run "seamless gallery loop" audio_finish -i audio="$AUD/music.wav" -p preset=gallery -p loop=true -p format=ogg
+    if [ -n "$VOICE" ]; then
+      run "narration + music mix onto a video (ducking)" audio_mix -i voice="$VOICE" -i music="$AUD/music.wav" \
+        -i video="$AUD/clip.mp4" -p voice_start=1
+    fi
+    run "lyric video (1080p, English / Hindi / Kannada lines)" lyric_video -i song="$AUD/music.wav" -p subtitle=VITM
+  else install_failed audiotools; fi
+fi
+if want subtitles; then
+  if ensure whisper && ensure audiotools; then
+    if [ -n "$VOICE" ]; then
+      ffmpeg -loglevel error -y -i "$AUD/clip.mp4" -i "$VOICE" -map 0:v -map 1:a -c:v copy -c:a aac -shortest "$AUD/talk.mp4"
+      run "subtitles (Whisper turbo) + captions burned into the video" transcribe -i media="$AUD/talk.mp4" \
+        -p language=auto -p burn_in=true
+      run "subtitles translated to English (Whisper large-v3)" transcribe -i media="$VOICE" -p task=translate
+    else RESULTS+=("SKIP  subtitles (no narration to transcribe: the Kokoro case failed)"); fi
+  else install_failed whisper; fi
+fi
+if want voices; then
+  # My voices: clone the Kokoro narration (standing in for a person's recording), speak in it, change a video's voice
+  if [ -z "$VOICE" ]; then
+    RESULTS+=("SKIP  voices (no narration to clone: the Kokoro case failed)")
+  elif ensure whisper; then
+    VID=""
+    run "clone a voice (consent: own voice) from the English narration" clone_voice -i recording="$VOICE" \
+      -p "name=Smoke test voice" -p consent=self -p language=en \
+      && VID="$(basename "$(dirname "$(artifact file 'voice\.json$')")")"
+    if [ -n "$VID" ]; then
+      if ensure chatterbox; then
+        run "narration in the cloned voice (Chatterbox V3, English)" text_to_speech -p engine=clone -p voice_id="$VID" \
+          -p language=en -p "prompt=This engine pulled trains between Bangalore and Mysore for forty years."
+        run "narration in the cloned voice (Chatterbox V3, Hindi, lively)" text_to_speech -p engine=clone \
+          -p voice_id="$VID" -p language=hi -p tone=lively -p "prompt=यह भाप इंजन उन्नीस सौ तेईस में बना था।"
+        if ensure demucs; then
+          [ -s "$AUD/talk.mp4" ] || ffmpeg -loglevel error -y -i "$AUD/clip.mp4" -i "$VOICE" -map 0:v -map 1:a -c:v copy \
+            -c:a aac -shortest "$AUD/talk.mp4"
+          run "voice changer on a video, background kept (Demucs + Chatterbox)" voice_changer -i song="$AUD/talk.mp4" \
+            -p voice_id="$VID"
+        else install_failed demucs; fi
+      else install_failed chatterbox; fi
+      # IndicF5 is gated: accept AI4Bharat's conditions on huggingface.co (a token is already saved for Parler)
+      if ensure indicf5; then
+        run "narration in the cloned voice (IndicF5, Kannada)" text_to_speech -p engine=clone -p clone_engine=indicf5 \
+          -p voice_id="$VID" -p language=kn -p "prompt=ಈ ಉಗಿ ಎಂಜಿನ್ ೧೯೨೩ರಲ್ಲಿ ನಿರ್ಮಿಸಲಾಯಿತು."
+      elif [ -n "$GATED" ]; then
+        RESULTS+=("SKIP  cloned voice in Kannada (IndicF5): its model is gated. Accept AI4Bharat's conditions at $GATED, then rerun: $0 voices")
+      else install_failed indicf5; fi
+    fi
+  else install_failed whisper; fi
+fi
+if want stems; then
+  if ensure demucs; then
+    run "stems (HTDemucs: vocals, drums, bass, other + instrumental)" stems -i song="${SONG:-$AUD/music.wav}"
+  else install_failed demucs; fi
+fi
+if want sfx; then
+  if ensure mmaudio; then
+    run "sound effect from text (MMAudio, 2 versions)" sound_effects -p "prompt=heavy rain on a tin roof, distant thunder" \
+      -p duration=8 -p variants=2
+    run "soundtrack for a silent 10 s clip" sound_effects -i video="$AUD/clip.mp4" -p "prompt=whirring machines" -p variants=1
+    run "soundtrack for a 22 s clip (scored in pieces)" sound_effects -i video="$AUD/long.mp4" -p variants=1
+  else install_failed mmaudio; fi
+fi
+if want style; then
+  if ensure acestep; then
+    STYLE_SONGS=()
+    for f in "$STORAGE"/jobs/*text_to_song*/songs/*.wav; do [ -f "$f" ] && STYLE_SONGS+=(-i "songs=$f"); done
+    if [ ${#STYLE_SONGS[@]} -ge 4 ]; then
+      run "house style (ACE-Step LoKr, 100 epochs) + a test song" learn_style "${STYLE_SONGS[@]:0:12}" \
+        -p "name=Smoke style" -p adapter=lokr -p epochs=100 -p test_song=true
+    else RESULTS+=("SKIP  house style (needs at least 2 songs: run the song case first)"); fi
+  else install_failed acestep; fi
 fi
 
 if want rig; then

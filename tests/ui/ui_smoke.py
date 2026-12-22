@@ -7,7 +7,7 @@ The demo data dir must contain finished jobs (photos_to_splat with mesh/CAD/game
 a 4D sequence and a Godot game export) — tests/ui/make_demo_data.py builds one from the
 integration-test outputs. The test drives every page, opens every result type in the viewer,
 checks that WebGL actually drew something, changes and restores a setting, and runs one real
-job (mesh → CAD) from the Create page to completion.
+job (mesh → CAD) from a workspace to completion (2.0: Home, workspaces, Ctrl+K, Library, Engines).
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def shot(page: Page, name: str, el=None) -> Image.Image:
 def busy_pixels(img: Image.Image) -> float:
     """Std-dev of luminance; ≈0 for an empty dark canvas."""
     small = img.resize((160, 100))
-    return statistics.pstdev(small.getdata())
+    return statistics.pstdev(list(small.tobytes()))
 
 
 def nav(page: Page, label: str) -> None:
@@ -76,12 +76,37 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(f"{URL}/#token={TOKEN}")
 
-        # ---------------------------------------------------------------- shell + create page
+        # ---------------------------------------------------------------- shell + home
         page.locator(".sidebar").wait_for(timeout=30_000)
-        expect(page.locator(".sidebar .footer")).to_contain_text("worker connected", timeout=15_000)
-        cards = page.locator(".pipe-card").count()
-        check("create page lists all tools", cards == 10, f"{cards} cards")
-        shot(page, "01-create")
+        expect(page.locator(".statusbar")).to_contain_text("Ready", timeout=15_000)
+        page.locator(".tool-row").first.wait_for(timeout=15_000)
+        rows = page.locator(".tool-row").count()
+        check("home lists every tool", rows == 29, f"{rows} tools")
+        check("home offers templates", page.locator(".tpl").count() == 16)
+        expect(page.locator(".home-side")).to_contain_text("This PC", timeout=10_000)
+        shot(page, "01-home")
+        page.locator(".hero-search input").fill("step")
+        page.wait_for_timeout(300)
+        filtered = page.locator(".tool-row").all_inner_texts()
+        check("home search filters tools", 0 < len(filtered) < rows and any("CAD" in t for t in filtered), f"{len(filtered)} left")
+        page.locator(".hero-search input").fill("")
+
+        # ---------------------------------------------------------------- Ctrl+K and workspaces
+        page.keyboard.press("Control+K")
+        page.locator(".palette input").fill("text cad")
+        page.keyboard.press("Enter")
+        expect(page.locator(".seg-item.active")).to_contain_text("Text → CAD part", timeout=5000)
+        check("Ctrl+K opens a tool in its workspace", page.locator(".topbar h1").inner_text() == "CAD Studio")
+        expect(page.locator(".ws-left textarea")).to_be_visible()
+        check("Text → CAD has a description box and Start", page.locator(".ws-right button", has_text="Start").count() == 1)
+        shot(page, "01b-cad-studio")
+        nav(page, "3D Studio")
+        check("3D Studio shows its four tools", page.locator(".subbar .seg-item").count() == 4)
+        nav(page, "Capture & Reconstruct")
+        page.locator(".hcard").first.click()
+        expect(page.locator(".ws-center .steps")).to_contain_text("Solve cameras", timeout=10_000)
+        check("history opens a run in the centre", True)
+        shot(page, "01c-reconstruct")
 
         # ---------------------------------------------------------------- jobs page
         nav(page, "Jobs")
@@ -147,7 +172,10 @@ def main() -> int:
 
         open_recent(page, r"(?i)sbs|stereo|_LRF|\.mp4")
         page.locator(".viewer video").wait_for(timeout=10_000)
-        page.wait_for_timeout(2000)
+        try:                                            # the first frame can take a while on a busy CPU
+            page.wait_for_function("document.querySelector('.viewer video').readyState >= 2", timeout=15_000)
+        except Exception:  # noqa: BLE001
+            pass
         ready = page.evaluate("document.querySelector('.viewer video').readyState")
         check("stereo video loads", ready >= 2, f"readyState {ready}")
         shot(page, "10-viewer-video")
@@ -165,13 +193,45 @@ def main() -> int:
         path = re.search(r"Screenshot saved: (\S+\.png)", toast.inner_text())
         check("viewer screenshot saved", bool(path and Path(path.group(1)).exists()), path.group(1) if path else "")
 
-        # ---------------------------------------------------------------- models page
-        nav(page, "Models")
-        n_backends = page.locator(".content .card").count()
-        check("models page lists backends", n_backends >= 12, f"{n_backends} cards")
+        # ---------------------------------------------------------------- library
+        import json
+        import urllib.request
+
+        def get(path):
+            req = urllib.request.Request(f"{URL}{path}", headers={"X-OpenLift-Token": TOKEN})
+            return json.loads(urllib.request.urlopen(req).read())
+
+        thumbs = [a for a in get("/api/assets") if a["label"].startswith("Mesh from splat") and a["thumb"]]
+        check("viewer saved a Library thumbnail for a viewed model", len(thumbs) >= 1)
+        nav(page, "Library")
+        page.locator(".tile").first.wait_for(timeout=10_000)
+        n_tiles = page.locator(".tile").count()
+        check("library shows every result", n_tiles >= 10, f"{n_tiles} tiles")
+        page.locator(".tile", has_text="Mesh from splat").first.click()
+        expect(page.locator(".lib-detail")).to_contain_text("How it was made", timeout=5000)
+        page.locator(".lib-detail input[type=text]").fill("gallery 3, kiosk")
+        page.keyboard.press("Enter")
+        before = next(a for a in get("/api/assets") if a["label"].startswith("Mesh from splat"))["favourite"]
+        page.locator(".tile", has_text="Mesh from splat").first.locator(".star").click()
+        page.wait_for_timeout(800)
+        item = next(a for a in get("/api/assets") if a["label"].startswith("Mesh from splat"))
+        check("favourite toggles and tags are saved", item["favourite"] == (not before) and item["tags"] == ["gallery 3", "kiosk"],
+              f"{before} → {item['favourite']}, {item['tags']}")
+        page.locator(".tile", has_text="Mesh from splat").first.locator(".star").click()   # put it back
+        page.locator(".subbar .seg-item", has_text="CAD").click()
+        kinds = {t.split("\n")[0] for t in page.locator(".tile").all_inner_texts()}
+        check("library filters by kind", page.locator(".tile").count() >= 1, ", ".join(sorted(kinds))[:80])
+        shot(page, "10b-library")
+
+        # ---------------------------------------------------------------- engines page
+        nav(page, "Engines")
+        expect(page.locator(".hw-card")).to_contain_text("This PC", timeout=10_000)
+        n_backends = page.locator(".content .card").count() - 1
+        check("engine manager lists engines", n_backends >= 22, f"{n_backends} cards")
+        check("engines show compatibility and licence", page.locator(".content .card .badge", has_text="FOSS").count() >= 5)
         page.locator(".card-head", has_text="TRELLIS.2").first.click()
         expect(page.locator(".content")).to_contain_text("Weights", timeout=5000)
-        shot(page, "11-models")
+        shot(page, "11-engines")
 
         # ---------------------------------------------------------------- settings: change + revert
         nav(page, "Settings")
@@ -179,17 +239,15 @@ def main() -> int:
         jobs_input.fill("3")
         page.get_by_role("button", name="Save", exact=True).click()
         page.locator(".toast", has_text="Settings saved").wait_for(timeout=10_000)
-        import json
-        import urllib.request
-        req = urllib.request.Request(f"{URL}/api/settings", headers={"X-OpenLift-Token": TOKEN})
-        saved = json.loads(urllib.request.urlopen(req).read())
+        saved = get("/api/settings")
         check("settings persist through the API", saved["max_build_jobs"] == 3)
         jobs_input.fill("0")
         page.get_by_role("button", name="Save", exact=True).click()
         page.wait_for_timeout(800)
         shot(page, "12-settings")
 
-        nav(page, "About")
+        page.locator(".sidebar .footer a", has_text="About").click()
+        page.wait_for_timeout(300)
         expect(page.locator(".content")).to_contain_text("4DGaussians", timeout=5000)
         check("about lists upstream projects", True)
         shot(page, "13-about")
@@ -198,22 +256,25 @@ def main() -> int:
         nav(page, "Jobs")
         page.locator(".job-item", has_text="Gaussian splat").first.click()
         art = page.locator(".artifact", has_text="Mesh from splat")
-        art.locator("select").select_option("mesh_to_cad")
-        expect(page.locator(".topbar h1")).to_contain_text("CAD", timeout=5000)
-        expect(page.locator(".callout", has_text="Ready to run")).to_be_visible(timeout=10_000)
-        shot(page, "14-create-form")
-        page.get_by_role("button", name="Start job").click()
+        art.get_by_role("button", name="Send to…").click()
+        page.locator(".menu-item", has_text="Convert a mesh into STEP").click()
+        expect(page.locator(".topbar h1")).to_contain_text("CAD Studio", timeout=5000)
+        expect(page.locator(".seg-item.active")).to_contain_text("Mesh → CAD", timeout=5000)
+        start = page.locator(".ws-right button", has_text="Start")
+        expect(start).to_be_enabled(timeout=10_000)
+        shot(page, "14-workspace-form")
+        start.click()
         page.locator(".toast", has_text="Started").wait_for(timeout=10_000)
         t0 = time.time()
         status = ""
         while time.time() - t0 < 300:
-            status = page.locator(".card-head .badge").first.inner_text()
+            status = page.locator(".ws-center .card-head .badge").first.inner_text()
             if status in ("succeeded", "failed", "cancelled"):
                 break
             page.wait_for_timeout(1000)
         shot(page, "15-job-done")
         check("mesh → CAD job runs to completion from the UI", status == "succeeded", f"{status} in {time.time() - t0:.0f}s")
-        step_files = page.locator(".artifact", has_text="STEP").count()
+        step_files = page.locator(".ws-center .artifact", has_text="STEP").count()
         check("CAD job produced a STEP file", step_files >= 1)
 
         browser.close()

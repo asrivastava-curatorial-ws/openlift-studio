@@ -29,11 +29,29 @@ const P: Record<string, string> = {
   info: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20Zm0-14h.01M11 12h1v5h1",
   link: "M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1",
   chip: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
+  home: "M3 11 12 4l9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9Z",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5",
+  star: "m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z",
+  send: "m22 2-7 20-4-9-9-4 20-7Zm0 0L11 13",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  text: "M5 5h14M12 5v14M9 19h6",
+  layers: "m12 3 9 5-9 5-9-5 9-5ZM3 12l9 5 9-5M3 16l9 5 9-5",
+  mic: "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Zm7 10a7 7 0 0 1-14 0m7 7v3m-4 0h8",
+  music: "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z",
+  copy: "M9 9h11v11H9zM5 15H4V4h11v1",
+  wand: "m15 4 5 5L9 20l-5-5L15 4Zm-2 2 5 5M5 3v4M3 5h4M19 15v4M17 17h4",
+  upload: "M12 20V8m0 0-5 5m5-5 5 5M4 4h16",
+  monitor: "M3 4h18v12H3zM8 20h8M12 16v4",
+  clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2",
+  tag: "M3 12V3h9l9 9-9 9-9-9Zm5-4.5h.01",
+  arrow: "M5 12h14m-6-6 6 6-6 6",
+  sliders: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
+  cpu: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4M10 10h4v4h-4z",
 };
 
-export function Icon({ name, size = 16, color }: { name: string; size?: number; color?: string }) {
+export function Icon({ name, size = 16, color, fill }: { name: string; size?: number; color?: string; fill?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color || "currentColor"} stroke-width="1.7"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={fill || "none"} stroke={color || "currentColor"} stroke-width="1.7"
       stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style={{ flex: "none" }}>
       <path d={P[name] || P.cube} />
     </svg>

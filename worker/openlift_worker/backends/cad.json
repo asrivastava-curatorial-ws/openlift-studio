@@ -3,6 +3,12 @@
   "title": "Mesh tools: CAD & game export (OpenCascade, xatlas, CoACD)",
   "summary": "Scales, repairs and simplifies meshes; writes STL/OBJ and STEP (faceted, with colours) for CAD; builds game-ready GLB packages with LODs, collision hulls and baked textures for Godot, Unity and Unreal.",
   "category": "cad",
+  "capabilities": ["mesh-to-cad", "cad-preview", "game-export", "scan-optimise", "splat-finish", "exhibit", "archive"],
+  "compute": ["cpu"],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "foss",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Mesh → coloured STEP", "seconds": 79, "pipelines": ["mesh_to_cad"]}, {"what": "Mesh → Unreal asset", "seconds": 19, "pipelines": ["game_ready"]}]},
   "upstream": [
     {
       "name": "CadQuery",
@@ -27,6 +33,12 @@
       "url": "https://github.com/mworchel/xatlas-python",
       "version": "0.0.11",
       "license": "MIT"
+    },
+    {
+      "name": "DracoPy (Draco geometry compression)",
+      "url": "https://github.com/seung-lab/DracoPy",
+      "version": "1.5.0",
+      "license": "Apache-2.0"
     },
     {
       "name": "CoACD (convex decomposition)",
@@ -63,5 +75,6 @@
       ]
     }
   ],
+  "top_up": ["DracoPy==1.5.0"],
   "verify": "import cadquery, trimesh, OCP, xatlas, coacd; print('cadquery', cadquery.__version__, 'trimesh', trimesh.__version__)"
 }

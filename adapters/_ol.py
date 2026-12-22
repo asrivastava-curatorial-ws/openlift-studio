@@ -209,6 +209,37 @@ def error_hint(lines: list[str] | None = None) -> str:
 TQDM = re.compile(r"(\d+)/(\d+)\s*\[")
 
 
+class StageProgress:
+    """Map a stage's console progress bars onto [start, end] without ever going backwards.
+
+    Tools often print several bars in one stage (loading, then predicting, then writing). The first bar
+    fills `share` of the range; each new bar (its fraction drops back) fills `share` of what is left.
+    """
+
+    def __init__(self, start: float, end: float, share: float = 0.6):
+        self.end, self.share = float(end), float(share)
+        self.base, self.pos, self.last = float(start), float(start), 0.0
+        self.top = self.base + (self.end - self.base) * self.share
+
+    def update(self, frac: float) -> float | None:
+        if frac + 0.05 < self.last:            # a new bar started
+            self.base = self.pos
+            self.top = self.base + (self.end - self.base) * self.share
+        self.last = frac
+        pos = self.base + (self.top - self.base) * frac
+        if pos > self.pos + 1e-4:
+            self.pos = pos
+            return pos
+        return None
+
+    def feed(self, line: str) -> None:
+        frac = tqdm_fraction(line)
+        if frac is not None:
+            pos = self.update(frac)
+            if pos is not None:
+                progress(pos)
+
+
 def tqdm_fraction(line: str) -> float | None:
     m = TQDM.search(line)
     if m:

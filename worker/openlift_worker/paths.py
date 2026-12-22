@@ -80,6 +80,11 @@ class AppPaths:
         return self.models / "torch"
 
     @property
+    def voices(self) -> Path:
+        """My voices: cloned voices (a short reference recording, its transcript and the speaker's consent)."""
+        return self.storage / "voices"
+
+    @property
     def cache(self) -> Path:
         return self.storage / "cache"
 

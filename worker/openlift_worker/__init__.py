@@ -11,6 +11,6 @@ installed as pinned packages, and driven through the small adapter scripts in
 ``adapters/``.
 """
 
-__version__ = "1.2.0"
+__version__ = "2.3.2"
 APP_NAME = "OpenLift Studio"
 APP_ID = "openlift-studio"

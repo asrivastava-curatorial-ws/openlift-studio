@@ -1,5 +1,330 @@
 # Test report — OpenLift Studio
 
+## 2.3.2 (2026-12-22)
+
+- **2.3.1 GPU run.**
+  - Passed: IndicF5 installed (the pyarrow pin held); Clone a voice (4 s); Chatterbox English (20 s) and
+    Hindi (19 s); the voice changer (15 s).
+  - Failed: IndicF5's first narration, while loading its model: `LocalEntryNotFoundError` from
+    `hf_hub_download`.
+- **Cause, from IndicF5's model code (a public mirror of the gated repository).** It calls
+  `hf_hub_download(config.name_or_path, …)` for its weights and vocabulary, and loads Vocos by repo id.
+- **Tests** (`test_voices.py`, 16 tests):
+  - The stand-in makes those calls against the real huggingface_hub offline; without the fix they raise.
+  - The adapter answers them from the downloaded snapshots.
+  - A missing vocoder is named.
+  - Files that are not on disk still fail offline.
+- **Related suites:** narration, audio pipelines, environments, manifests, server and hardware tests,
+  65 passed.
+- **Full worker suite:** 208 passed, 4 skipped.
+- **Manifests:** `check_manifests.py --only indicf5` resolves on Linux and Windows.
+- **Packages:** the `.deb` matches the source, adapters and worker included. Its third-party notices
+  now list Vocos.
+- **Desktop:** the installed `.deb` passed the desktop-app test, 25/25.
+
+## 2.3.1 (2026-12-22)
+
+From the 2.3.0 GPU run (RTX A4000):
+- **Passed:** Text → CAD (7 s), Kokoro (English, Hindi), Clone a voice (3 s); narration in the cloned voice
+  with Chatterbox V3, English (58 s, first load included) and Hindi lively (21 s); the voice changer on a
+  video with the background kept (18 s).
+- **Failed:** IndicF5's install verification, "pyarrow requires NumPy 2.0 or newer, found 1.26.4".
+
+Reproduced and fixed here:
+- **Import test.** IndicF5's resolved compiled packages were installed beside numpy 1.26.4 (Python 3.11)
+  and each was imported. Only pyarrow 27.0.0 failed.
+- **Bisection.** pyarrow 21–25 import and build a table; 26.0.0 raises the same error. pyarrow is now
+  pinned at 25.0.0.
+- **Re-check.** `check_manifests`: IndicF5 resolves on Linux (138 packages) and Windows (126), and passes
+  the new runtime guard.
+- **Guard tests** (`test_manifest_runtime.py`, 2 tests): the pin rule over every manifest, and the
+  checker's verdicts.
+- **All engines.** `check_manifests` over all of them: every environment resolves and passes the runtime guard.
+- **Desktop.** The installed 2.3.1 `.deb` passed the desktop-app test, 25/25.
+
+## 2.3.0 (2026-12-22): My voices
+
+The engines are new and untested on a GPU: the stand-ins mirror the pinned upstream APIs, read from the source
+at Chatterbox commit ab55923c, IndicF5 commit 13f7c4d6, resemble-perth 1.0.1 and faster-whisper 1.2.1.
+
+- **Dependencies.**
+  - `check_manifests`: Chatterbox resolves 107 packages on Linux and 94 on Windows; IndicF5 138 and
+    126.
+  - Chatterbox's pins (diffusers 0.29.0 with huggingface-hub 1.33): every hub name that diffusers
+    imports was imported in a scratch venv.
+  - IndicF5's `x_transformers` imports exist in the pinned 2.3.12.
+- **Adapters** (`test_voices.py`, 14 tests).
+  - *Clone a voice:* cuts 6–15 s between words (24 kHz mono), with its transcript, the consent record
+    and the detected language. It refuses without consent, without a speaker's name for "permission",
+    for a clip under 4 s, and for unreadable sound.
+  - *Narration in a cloned voice:*
+    - Chatterbox loads V3 from the local weights, prepares the voice once, maps delivery to
+      exaggeration and CFG weight, and watermarks every line; `.voice.json` holds the provenance.
+    - IndicF5 gets the reference and its transcript on every line.
+    - A missing or path-like voice id is refused.
+  - *Voice changer:*
+    - 45 s is converted in pieces of 20 s or less, cut at quiet points, and keeps its exact length.
+      With the background kept, the result is 24 kHz.
+    - A real H.264/AAC video gets its new sound with the picture copied.
+    - Missing stems give a warning.
+  - *Pipelines:* engine choice by language, consent validation, steps; API list, rename (consent
+    fields fixed), delete, path guard; voices included in a storage move.
+- **Browser** (`tests/ui/voices_ui.py`, 13/13, real worker and Chrome): the voice picker appears only
+  for "My voice". The male/female choice hides, the card plays the reference and shows the speaker and
+  consent, and the voice changer offers the same voices. Deleting removes the folder, and the empty
+  state opens Clone a voice. Its consent choice comes first, and the speaker's name appears only for
+  "permission".
+- **Suites:** worker 204 passed, 4 skipped. ui_smoke 38/38 (29 tools); jobs cleanup UI 10/10. The
+  installed 2.3.0 `.deb` passed the desktop-app test, 25/25.
+
+## 2.2.3 (2026-12-22)
+
+- **Text → CAD.** Reproduced with real CadQuery 2.5.2:
+  - The strict build of `.workplane(centered=True)` fails at line 13, the line of the call, naming the
+    method's parameters.
+  - The lenient build drops the argument and produces the intended plate; its volume matches the correct
+    program, 49,215.784 mm³.
+  - The adapter test runs the whole flow: the signature and hint go in the fix request, then the part is
+    delivered with a warning, the `left_out` metric and the line noted in `part.py`. Text → CAD:
+    6 passed (the 7th, real llama.cpp, needs the GPU env).
+- **Jobs → Clean up** (`test_job_cleanup.py`, 4 tests):
+  - Default statuses with a preview that deletes nothing.
+  - Ages, with House style jobs kept and running jobs untouched.
+  - Symbolic links are not followed: the linked song survives.
+  - The API endpoint, including its token check.
+- **Browser test** (`tests/ui/jobs_cleanup_ui.py`, 10/10, real worker and Chrome):
+  - The Failed (2) filter.
+  - The menu's four choices.
+  - The question shows the count and size.
+  - The jobs and folders are gone afterwards.
+  - The House style is kept with its folder.
+  - "Nothing to clean up" is said without a question.
+  - No page errors.
+- **Suites:** worker 190 passed, 4 skipped (the same four as before). The installed 2.2.3 `.deb` passed the desktop-app test, 25/25.
+
+## 2.2.2 (2026-12-22)
+
+The 2.2.1 GPU smoke test (RTX A4000, conda env active) passed 12 of 14 cases. That included llama.cpp
+compiled for the GPU, Indic Parler-TTS, Whisper turbo and large-v3, and splat finishing. The two failures:
+
+- **House style:** reproduced with the stand-in trainer, which now asks "Start training? [Y/n]" and
+  aborts on empty input like ACE-Step's real one. Both trainer command lines parse with ACE-Step's
+  vendored parser and carry `--yes` and `--plain`. That check rejected the first fix, which put them after
+  `fixed`. Exit-0 `[FAIL]` reports, "0 steps" and out of memory, now fail the job with the trainer's words.
+  The house-style tests pass, 9 of 9.
+- **Text → CAD:** reproduced with real CadQuery 2.5.2 ("Chamfer requires that edges be selected",
+  line 21). The `.edges("|Z").chamfer(2)` idiom and the new worked example build. Lenient checker builds:
+  - The smoke-test plate is built without the chamfer, so the volume matches the plate minus its holes.
+  - An oversized 6 mm top fillet on a 4 mm plate is left out, while its 3 mm corner fillets stay.
+  The adapter test runs the whole flow: a hint in the fix request, then delivery with a warning and the
+  line noted in `part.py`.
+- **Suites:** worker 185 passed, 4 skipped (the same four skips as before: no GPU, no Hugging Face). The
+  installed 2.2.2 `.deb` passed the desktop-app test, 25/25.
+
+## 2.2.1 (2026-12-21): fixes from the first GPU run of the audio suite
+
+The fixes come from the 2.2.0 GPU smoke-test log (RTX A4000 16 GB, Kubuntu 24.04, driver 580). They
+were tested in the CPU sandbox, which runs the same Ubuntu 24.04, GCC 13.3, glibc 2.39 and CMake 3.28.
+
+- **Shell environment** (`test_shell_env.py`, 8 tests):
+  - A conda shell, with its env and base on `PATH` and its `CC`/`CXX`, flags, `NVCC_PREPEND_FLAGS`,
+    `CMAKE_ARGS` and `CUDA_HOME`, reaches neither builds nor jobs. System folders and a system
+    `CUDA_HOME` are kept, and a distro-packaged conda in `/usr/bin` never removes `/usr/bin`.
+  - Toolkit discovery skips a newer `nvcc` inside a conda env and picks the system 12.6; a toolkit set in
+    Settings is still used.
+  - CUDA build steps get `CUDACXX`, `CUDAToolkit_ROOT` and the checked host compiler.
+  - The nvcc check, with scripted `nvcc`s:
+    - falls back from the default compiler to a working `g++-N`;
+    - keeps the default compiler when it works;
+    - otherwise stops with nvcc's own error and what to install.
+  - Not run here: a real `nvcc`. PyPI's CUDA wheels ship only `ptxas`, and NVIDIA's download site is not
+    reachable from the sandbox. The rerun on the A4000 is the real check.
+- **Whisper** (`test_transcribe.py`, +4 tests):
+  - PyAV 18.1.1 and earlier releases back to 14.2 accept `av.open(…, metadata_errors=…)`; 19.0.0 and
+    19.1.0 raise the 2.2.0 error. Each version was installed and called here.
+  - The pin resolves with faster-whisper 1.2.1 for Linux and Windows (`check_manifests`) and reaches
+    installed engines through `top_up`.
+  - A file PyAV cannot open is skipped and named. An error raised while decoding lazily is caught, and
+    "Nothing was transcribed" names the first error.
+- **House style** (`test_learn_style.py`, +1 test): both trainer command lines parse with ACE-Step's own
+  `train.py` parser, vendored at the pinned commit 2e59c9d. The parser rejects the 2.2.0 command line
+  with the same message as on the A4000. The stand-in trainer now requires the same arguments.
+- **Installs:** gated weights are queued after the others (Parler's tokenizer first).
+- **Smoke test:** `ensure` was run against a scripted `ol` for four cases: a fresh install, already
+  installed, a failed download and a gated model, which became a SKIP with its licence page.
+- **Suites:** worker 182 passed, 4 skipped (the same skips as 2.2.0: no GPU, no Hugging Face). The
+  installed 2.2.1 `.deb` passed the desktop-app test, 25/25. The UI did not change, so the other UI
+  suites were not rerun; their 2.2.0 results stand.
+
+## 2.2.0 (2026-12-19): Audio suite
+
+Run in the CPU sandbox: no NVIDIA GPU, and Hugging Face and the PyTorch wheel index are not reachable,
+so the GPU engines' weights could not be downloaded here. What could run for real did; the rest was
+checked against each project's code and tested with scripted stand-ins. The GPU smoke test (`audio tts
+subtitles stems sfx style`) is the first real run of Parler, Whisper, Demucs' weights, MMAudio and the
+house-style trainer.
+
+- **Run for real (CPU):**
+  - **Audio tools** (`test_audio_tools.py`, 11 tests): kiosk finishing of a song, a voice and a video's
+    sound — every file at −16.0 ± 0.3 LUFS and true peak ≤ −0.9 dBTP **by ffmpeg's own EBU R128 meter**,
+    silence trimmed, the video's length unchanged; a seamless loop whose wrap-around step is no larger
+    than an ordinary sample step; the music bed measured **12 ± 1.5 dB** lower under a voice (in a band
+    the voice does not reach) and back up in its pauses; a mix onto a video at the video's length; a
+    lyric video (640×360, 300 frames, AAC) whose highlighted pixels grow word by word through a Hindi
+    line; captions burned into the bottom of a video only, from an SRT and from Speech → Subtitles'
+    map; timed-text round trips (LRC with offset and word stamps, SRT, VTT); fonts per script.
+  - **Kokoro** (`test_tts.py`, real model files from its GitHub release): English and Hindi narration;
+    by hand also an exhibit's texts spoken and packaged by the Exhibit packager (narration for English
+    and Hindi, Kannada skipped with a warning, as Kokoro cannot speak it).
+  - **Demucs** (`test_stems.py`): the real Demucs 4.1 library separating a song and a video's sound with an
+    untrained model of the same architecture, saved in its Hugging Face layout; instrumental = all stems
+    but the vocals.
+  - Contact sheets checked by eye: lyric videos (landscape and portrait, four themes), Devanagari and
+    Kannada shaping, wrapping, captions over video.
+- **Against the projects' code:** parler-tts 0.2.3 (`from_pretrained`, `generate` with prompt ids and masks,
+  its return value, `config.sampling_rate`), faster-whisper 1.2.1 (`WhisperModel` and `transcribe`
+  arguments, `Segment` and `Word` fields), MMAudio at 974010a (`ModelConfig`, `FeaturesUtils`,
+  `FlowMatching`, `generate`, `load_video`), ACE-Step's trainer (`train.py fixed` flags, `final/` output)
+  and its LoRA controls (`load_lora`, `set_lora_scale`, `set_use_lora`; no LoRA with INT8).
+- **Stand-ins** (`tests/fake_audio`): Kokoro and Parler (named-speaker descriptions, seeds, CPU fallback,
+  gated-download hint, exhibit texts only where no recording exists); Whisper (subtitle sizing,
+  word-timed LRC, translation switching to large-v3, the cuBLAS/cuDNN wheel folders on the library path,
+  CPU fallback when the GPU libraries fail); MMAudio (versions, loops, a 19 s video scored in three
+  overlapping pieces and muxed back); the house-style trainer (dataset from sidecars, `.lrc` and the
+  shared description, LoKr/LoRA epochs, out-of-memory advice) and Text → Song using the style (the
+  standard model, no INT8, the adapter loaded at the chosen strength, the trigger word in front).
+- **Environments:** all six new engines resolve for Linux and Windows with `check_manifests`
+  (MMAudio: Linux).
+- **Worker suite: 170 passed**, 4 skipped (GPU integration runs, the real Text → CAD model).
+- **Audio interface** (`audio_ui.py`, Chrome): **25/25** — the 2.1 song checks, plus the eight new tools
+  in the Audio workspace, Text → Narration's 28 languages and its Indic Parler-TTS notice, Kannada
+  narration captions from a `.vtt`, a video's `.srt` as a caption track, the six new engines with
+  MMAudio labelled non-commercial, and no console errors.
+- **Interface** (`ui_smoke.py`): **38/38** (27 tools, 16 templates, 22 engines). **Exhibits, archive,
+  graphics, batch** (`exhibit_ui.py`): **21/21**. **Viewer formats:** **16/16**.
+- **Desktop app** (WebKitGTK, the built `.deb`, whose adapters and worker match the source exactly): **25/25**,
+  now with Kannada narration captions from a `.vtt` and a video's `.srt` as a caption track.
+- **Source tarball:** extracted, `uv sync --frozen --extra test` from its lock file, then the audio, song,
+  engine and environment tests: **85 passed**, 3 skipped (the real Kokoro and Demucs runs need those
+  environments).
+- **Not tested here:** Indic Parler-TTS, Whisper, Demucs' and MMAudio's real weights, and house-style
+  training, all on the GPU: `scripts/gpu_smoke_test.sh audio tts subtitles stems sfx style`.
+
+## 2.1.0 (2026-12-19): Audio
+
+Run in the CPU sandbox. It has no NVIDIA GPU, and Hugging Face and the PyTorch wheel index are not
+reachable from it, so ACE-Step's weights could not be downloaded or run here. The song engine was
+checked against ACE-Step's own code at the pinned commit and with a scripted stand-in; the GPU smoke
+test (`song`, `songedit`) makes the first real songs.
+
+- **Against ACE-Step's source** (2e59c9d, parsed, not imported):
+  - every function the adapter calls takes the parameters it passes: `generate_music`,
+    `create_sample`, `initialize_service`, the LM's `initialize`, `get_lyric_timestamp`, and the
+    GPU-tier and model-presence helpers;
+  - every `GenerationParams` and `GenerationConfig` field it sets exists, and so does every GPU-tier
+    attribute it reads;
+  - the stand-in's dataclasses are generated from upstream's (72 and 9 fields), so an argument
+    ACE-Step does not know fails in the tests as it would upstream.
+- **Environment:** ACE-Step's lock file for Linux x86-64 and Python 3.11 resolves with
+  `check_manifests` (139 packages, PyTorch 2.10.0). Not installed here: the PyTorch index is blocked.
+- **Worker suite: 117 passed**, 4 skipped (GPU integration runs, the real Text → CAD model). New
+  `test_song.py`, 7 tests:
+  - a song from lyrics: two versions with seeds 7 and 8, sidecars in ACE-Step's repaint-cache format
+    with the latents, timed lyrics, and the arguments (shift 3.0, 8 steps, planner, language, offline);
+  - the checkpoints folder: weights linked to the downloads, code files real copies, downloads untouched;
+  - from a description: the planner's lyrics, its plan used where the user set nothing; a 5 GB GPU
+    refuses it with a clear message;
+  - instrumental; XL on a 16 GB card (INT8 and offload); XL not downloaded; the planner falling back
+    from vLLM to PyTorch; the 0.6B planner on an 8 GB card, and what happens without it;
+  - failures that say what to do: no weights, incomplete weights, the model not loading, generation
+    failing, no GPU, ACE-Step's save-memory mode;
+  - editing: restyle, extend at the end and at the start, and redo a section, reusing the song's lyrics,
+    style and language; a section outside the song; a song from elsewhere needing a style;
+  - the pipelines' requirements and checks, the 50 languages equal to ACE-Step's list, the manifest's pins.
+- **Audio interface** (`tests/ui/audio_ui.py`, new, Chrome): **18/18**, in three runs.
+  - The Audio workspace and form: modes, 51 language options, the GPU notice.
+  - The Library's Audio filter.
+  - The song view: the player; a waveform that follows the test tune's loudness; four timed lines with
+    Devanagari, the sung one highlighted; clicking a line or the waveform seeks; the song's details.
+  - Send to → Song editing with the song as input; Engines' Audio section; no console errors.
+- **Desktop app** (WebKitGTK, the built `.deb`): **23/23**, now with a song. GStreamer plays and decodes
+  it: the 8 s length, the waveform and four lyric lines.
+- **Interface** (`ui_smoke.py`): **38/38** (19 tools, 11 templates, 16 engines). **Exhibits, archive,
+  graphics, batch** (`exhibit_ui.py`): **21/21**. **Viewer formats:** **16/16**.
+- Unchanged since 2.0.0 and not rerun: the normal-map check (16/16) and the exhibit viewer (21/21).
+- **Not tested here:** a real song. `scripts/gpu_smoke_test.sh song songedit` makes songs from lyrics
+  and from a description and an instrumental, then extends, restyles and redoes a section.
+
+## 2.0.0 (2026-12-18): Foundation + Exhibits
+
+Run in the CPU sandbox: no NVIDIA GPU, so GPU engines are covered by the workstation smoke test
+(`scripts/gpu_smoke_test.sh`, new cases `textcad mask exhibit archive svg`).
+
+- **Worker suite: 110 passed**, 4 skipped (three GPU integration runs, and Text → CAD with the real
+  model). New in `test_exhibit.py`:
+  - SPZ write/read round trip (versions 2 and 3, SH degree 3) and size.
+  - Splat filters on a synthetic object: surface, a plain top of large sparse splats (kept), a table,
+    specks and a haze cluster (removed); the table band keeps 99 % of an object standing on it.
+  - SVG sanitiser: scripts, event handlers, CSS, links, embedded images and foreign objects removed;
+    inline styles become plain attributes; text kept; DOCTYPE/entities, broken paths, a missing
+    viewBox and invisible drawings refused.
+  - Text → SVG repair loop with a scripted model; shapes of the six new pipelines.
+  - Batch digitisation with a fake engine: an object waits until stable, is processed, then archived
+    with its CSV metadata; the bag lands in "OpenLift results"; changed photos are flagged; retry and
+    forget.
+  - Annotations and batch API.
+  - With real environments (`OPENLIFT_PREVIEW_ENVS`): scan optimiser, splat finishing → exhibit →
+    archive, Image → SVG.
+- **Normal-map and Draco check** (`tests/ui/bake_render.py`, three.js in Chrome): **16/16**. A
+  dome baked onto a flat mesh gives a normal map that leans the right way (+X red, +Y green). In
+  three.js, light from +X and from +Y brightens the matching side, so the glTF convention is right.
+  The JPEG, WebP and Draco versions render like the PNG one, and Draco + WebP is the smallest file.
+- **Exhibit viewer** (`tests/ui/exhibit_viewer.py`, Chrome): **21/21**. The one-file exhibit from
+  `file://`: one pin per hotspot, cards fly the camera to the hotspot's view, English, Hindi and
+  Kannada titles and cards, narration buttons only where there is audio, the info panel, idle reset
+  to the attract loop in the default language, and a touch ends it. The folder over `serve.py` and a
+  splat exhibit (SPZ) load and draw. No console errors.
+- **Turntable masking** on 36 synthetic turntable photos with ground truth:
+  - Plain backdrop (OpenCV): IoU min 0.931, median 0.945.
+  - AI (ISNet, CPU): IoU min 0.910, median 0.944, about 2.2 s a photo.
+- **Camera solving without EXIF** (same 36 masked photos, no EXIF focal length): 5 to 11 photos
+  placed with COLMAP's default focal guess, in five runs. With the new focal-length retries: **36/36**
+  in both runs (the 1.3 × guess once, the 0.95 × guess once), about 30 s. With an EXIF focal length:
+  36/36 on the first solve. Progress never goes back during the retries.
+- **Masked training through the worker** (`photos_to_splat`, background "backdrop", 300 steps, CPU
+  reference rasteriser): succeeded. 36 masks, 36/36 cameras, PSNR 19.5 dB on the training views.
+  Projected into all 36 cameras, 97.8–99.5 % of the splats' opacity lands inside the true object
+  outline, and 1 of 1,725 splats is mostly outside. A control with 200 background splats added fails
+  the same check.
+- **Archive**: the bag validates with `bagit` 1.9.0; the report renders four views a file.
+- **Installer**: the new `segment` (ISNet download from GitHub, SHA-256 checked) and `vector` engines
+  installed through the worker; `check_manifests` resolves every environment.
+- **Interface** (`tests/ui/ui_smoke.py`, Chrome): **38/38**.
+- **Files from elsewhere in the viewer** (`tests/ui/viewer_formats.py`): **16/16**.
+- **Exhibit, archive, graphics and batch in the interface** (`tests/ui/exhibit_ui.py`, new): **21/21**.
+  Scan optimiser from its workspace, measure and set the scale, hotspots in two languages with a view
+  and a start view (saved by the worker, back when the file is opened again), exhibit packaged from
+  the Viewer's button and opened, archival package from the Library's "Send to" (paradata names the
+  job), Image → SVG shown in the Viewer, batch settings, a refused object with its reason, forget.
+- **Desktop app** (WebKitGTK, `tests/ui/app_webdriver.py`, the built `.deb`): **22/22**. Includes the
+  splat viewer, the new viewer tools placed under the controls, the Draco and KTX2 decoders, and the
+  twelve file formats from 1.2.0.
+- **Found and fixed by these tests:**
+  - The floater filter removed a quarter of a test object: one spacing threshold for the whole scene
+    also drops sparse regions. It now removes only groups of splats that touch nothing else.
+  - The table band grew with stray splats far away (1 % of the whole extent); it is now the table's
+    own thickness.
+  - The Vector tracing engine was missing from the Engines page (no "Graphics" section).
+  - The viewer's controls were stacked in a column and the measure/hotspot bar covered "Fit".
+  - Double-clicking a Library tile could open another one: the details panel appeared on the first
+    click and the grid moved under the second.
+  - "Tested on" under Start showed the engine's run from another tool (the CAD engine's STEP export
+    under the exhibit packager).
+  - Camera-solve retries had a zero-width progress band.
+- **Not tested here:** GPU engines (workstation smoke test), WebXR (no XR device here), Text → SVG
+  with the real model (the `svg` smoke-test case runs it), very large scans (the optimiser's memory
+  grows with the texture size: 8 M surface samples at 4096²).
+
 ## 1.2.0 (2026-12-03): viewer for files from anywhere; model sources
 
 - **Converters** (`adapters/cad_preview.py`, `adapters/blender_preview.py`), run in environments built

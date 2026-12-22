@@ -18,6 +18,7 @@ from .manifest import BackendManifest, ModelSpec
 from .paths import AppPaths
 from .procs import ProcessFailed, run_streaming
 from .settings import SettingsStore
+from . import system
 
 
 class ModelError(Exception):
@@ -139,7 +140,7 @@ class ModelManager:
         return rec
 
     def source(self, m: BackendManifest, spec: ModelSpec) -> dict:
-        """Where this model downloads from: the tool's own repo, or what the user set in Models → Source…"""
+        """Where this model downloads from: the tool's own repo, or what the user set in Engines → Source…"""
         s = self.store.settings
         o = s.model_sources.get(self.key(m.id, spec.id))
         custom = bool(o and o.is_set())
@@ -156,11 +157,11 @@ class ModelManager:
             shutil.rmtree(old_alias, ignore_errors=True)
         if src["custom"]:
             where = src["repo"] + (f"@{src['revision']}" if src["revision"] != spec.revision else "")
-            rep.log(f"{spec.title}: using the source set in Models → Source…: {where}"
+            rep.log(f"{spec.title}: using the source set in Engines → Source…: {where}"
                     + (f" from {src['endpoint']}" if src["endpoint"] else ""))
         args = {"repo": src["repo"], "revision": src["revision"], "allow_patterns": spec.allow_patterns,
                 "cache_dir": str(self.paths.hf_hub_cache), "endpoint": src["endpoint"] or None}
-        env = dict(os.environ)
+        env, _ = system.clean_env()  # no conda/venv PYTHONPATH etc. in the download helper
         env["HF_HOME"] = str(self.paths.hf_home)
         env["HF_HUB_CACHE"] = str(self.paths.hf_hub_cache)
         env["PYTHONUNBUFFERED"] = "1"
@@ -209,7 +210,7 @@ class ModelManager:
         if code != 0 or not result:
             msg = error.get("message") or f"download of {src['repo']} failed (exit {code})"
             if error.get("code") in ("not_found", "http", "network"):
-                msg += (" If the files have moved, set another repository or mirror in Models → Source…, "
+                msg += (" If the files have moved, set another repository or mirror in Engines → Source…, "
                         "or download them yourself and use “Use files from a folder…” there.")
             raise ModelError(msg, code=error.get("code", "error"))
         rep.progress(1.0, f"{spec.title}: done")

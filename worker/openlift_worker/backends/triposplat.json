@@ -2,7 +2,13 @@
   "id": "triposplat",
   "title": "Image → Gaussian splat (TripoSplat)",
   "summary": "Generates a 3D Gaussian splat (32k–262k splats) from a single photo. Feed-forward model, about 10 GB VRAM.",
-  "category": "generative",
+  "category": "3d",
+  "capabilities": ["image-to-splat"],
+  "compute": ["cuda"],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "foss",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Image → Gaussian splat", "seconds": 49, "pipelines": ["image_to_splat"]}]},
   "upstream": [
     {"name": "TripoSplat", "url": "https://github.com/VAST-AI-Research/TripoSplat", "version": "d8db9e0 (2026-08-13)", "license": "MIT"}
   ],

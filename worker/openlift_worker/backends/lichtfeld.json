@@ -3,6 +3,12 @@
   "title": "LichtFeld Studio (optional external engine)",
   "summary": "Uses your own LichtFeld Studio build for splat training (headless). Point to the executable in Settings.",
   "category": "reconstruction",
+  "capabilities": ["photos-to-splat"],
+  "compute": ["cuda"],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "foss",
+  "validation": {"status": "untested", "notes": "External program: tested by its own project."},
   "upstream": [
     {"name": "LichtFeld Studio", "url": "https://github.com/MrNeRF/LichtFeld-Studio", "version": "tested against fce11b2 (2026-12-02)", "license": "GPL-3.0"}
   ],

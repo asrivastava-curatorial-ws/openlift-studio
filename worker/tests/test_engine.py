@@ -165,3 +165,17 @@ def test_job_tops_up_its_tool_before_running(engine_ctx, monkeypatch):
     monkeypatch.setattr(engine.envs, "top_up", offline)
     job = run(engine, pipeline(lambda i, prm: [StepSpec("s", "x", "fake", "emit_output")]))
     assert job.status == "failed" and "needs einops==0.8.2" in job.error and "Failed to fetch" in job.error
+
+
+def test_provenance_is_recorded(engine_ctx):
+    engine, m = engine_ctx
+    job = run(engine, pipeline(lambda i, prm: [StepSpec("one", "One", "fake", "emit_output")]))
+    assert job.status == "succeeded"
+    pv = job.provenance
+    assert pv["app"] and pv["status"] == "succeeded" and pv["seconds"] >= 0
+    assert pv["engines"]["fake"]["title"] == "Fake backend" and "recipe" in pv["engines"]["fake"]
+    assert "samples" in pv["peak"] and "ram_peak_gb" in pv["peak"]
+    saved = json.loads((Path(job.job_dir) / "job.json").read_text())
+    assert saved["provenance"]["engines"]["fake"]["title"] == "Fake backend"
+    failed = run(engine, pipeline(lambda i, prm: [StepSpec("x", "Explode", "fake", "boom")]))
+    assert failed.provenance["status"] == "failed"

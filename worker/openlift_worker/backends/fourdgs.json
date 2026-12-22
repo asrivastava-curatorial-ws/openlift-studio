@@ -3,6 +3,12 @@
   "title": "Video → 4D Gaussian splat (4DGaussians)",
   "summary": "Reconstructs a moving scene as a 4D Gaussian splat you can scrub through time. Best with several synchronized cameras; one moving camera is experimental.",
   "category": "reconstruction",
+  "capabilities": ["video-to-4d"],
+  "compute": ["cuda"],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "non-commercial",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Video → 4D splat (fast preset)", "seconds": 1551, "pipelines": ["video_to_4d"]}]},
   "upstream": [
     {"name": "4DGaussians (CVPR 2024)", "url": "https://github.com/hustvl/4DGaussians", "version": "843d5ac (2024-10-27)", "license": "Apache-2.0"},
     {"name": "depth-diff-gaussian-rasterization", "url": "https://github.com/ingra14m/depth-diff-gaussian-rasterization", "version": "e495066", "license": "Inria Gaussian-Splatting License (non-commercial)"},

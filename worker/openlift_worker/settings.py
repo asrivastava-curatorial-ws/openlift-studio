@@ -21,7 +21,7 @@ URL_RE = re.compile(r"^https?://[^\s/]+(/\S*)?$")
 
 
 class ModelSource(BaseModel):
-    """Where one model's weights come from, when the user changed it (Models → Source…)."""
+    """Where one model's weights come from, when the user changed it (Engines → link button next to a weight file)."""
     repo: str = ""       # Hugging Face repo id; "" = the tool's own repo
     revision: str = ""   # branch, tag or commit; "" = the tool's own revision
     endpoint: str = ""   # Hugging Face compatible server; "" = Settings → Hugging Face mirror, else huggingface.co
@@ -82,7 +82,7 @@ class Settings(BaseModel):
     # Folder for tool environments, weights, caches and results; "" = the data folder.
     # Changed only through the storage move (it has to move what is already there).
     storage_dir: str = ""
-    # Per-model download sources, keyed "<tool>/<model>" (Models → Source…).
+    # Per-model download sources, keyed "<tool>/<model>" (Engines → link button next to a weight file).
     model_sources: dict[str, ModelSource] = Field(default_factory=dict)
 
     @field_validator("torch_index_base", "pypi_index_url", "hf_endpoint")

@@ -62,10 +62,10 @@ def main() -> None:
     for (name, f0, f1), cmd in zip(STAGES, cmds):
         _ol.progress(f0, {"skeleton": "Predicting skeleton", "skin": "Predicting skinning weights",
                           "merge": "Merging rig with the original mesh"}[name])
-        def on_line(line: str, cr: bool, a: float = f0, b: float = f1) -> None:
-            frac = _ol.tqdm_fraction(line)
-            if frac is not None:
-                _ol.progress(a + (b - a) * frac)
+        stage = _ol.StageProgress(f0, f1)
+
+        def on_line(line: str, cr: bool, stage: _ol.StageProgress = stage) -> None:
+            stage.feed(line)
 
         code = _ol.run(cmd, cwd=root, env=env, on_line=on_line, check=False)
         expect = {"skeleton": skel, "skin": skin, "merge": rigged}[name]

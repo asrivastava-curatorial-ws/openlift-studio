@@ -1,0 +1,125 @@
+{
+  "id": "kokoro",
+  "title": "Kokoro TTS",
+  "summary": "Natural English, Hindi, Spanish, French, Italian, Portuguese, Japanese and Mandarin voices that run on any CPU — narration in seconds.",
+  "category": "audio",
+  "capabilities": [
+    "text-to-speech"
+  ],
+  "compute": [
+    "cpu"
+  ],
+  "min_ram_gb": 4,
+  "recommended_ram_gb": 8,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.2. Run end to end in OpenLift's test environment (CPU, Linux) with the real Kokoro model: English and Hindi narration with captions, and an exhibit's texts spoken for the Exhibit packager. Not yet run on your PC."
+  },
+  "upstream": [
+    {
+      "name": "Kokoro-82M (hexgrad)",
+      "url": "https://huggingface.co/hexgrad/Kokoro-82M",
+      "version": "1.0",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "kokoro-onnx",
+      "url": "https://github.com/thewh1teagle/kokoro-onnx",
+      "version": "0.6.1",
+      "license": "MIT"
+    },
+    {
+      "name": "ONNX Runtime",
+      "url": "https://github.com/microsoft/onnxruntime",
+      "version": "1.32.0",
+      "license": "MIT"
+    },
+    {
+      "name": "eSpeak NG (espeakng-loader)",
+      "url": "https://github.com/espeak-ng/espeak-ng",
+      "version": "0.2.4",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "phonemizer",
+      "url": "https://github.com/bootphon/phonemizer",
+      "version": "3.6.0",
+      "license": "GPL-3.0"
+    },
+    {
+      "name": "FFmpeg (imageio-ffmpeg static build)",
+      "url": "https://github.com/imageio/imageio-ffmpeg",
+      "version": "0.8.2",
+      "license": "BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0"
+    }
+  ],
+  "license": "Apache-2.0 (Kokoro weights); MIT (kokoro-onnx); GPL-3.0 (eSpeak NG, phonemizer)",
+  "license_notes": "Free and open: the voices may be used for any purpose, including commercial work.",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 0,
+  "recommended_vram_gb": 0,
+  "python": "3.12",
+  "approx_install_gb": 0.2,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "kokoro-onnx, ONNX Runtime, eSpeak NG, audio libraries",
+      "packages": [
+        "kokoro-onnx==0.6.1",
+        "onnxruntime==1.32.0",
+        "espeakng-loader==0.2.4",
+        "phonemizer==3.6.0",
+        "numpy==2.3.5",
+        "scipy==1.16.3",
+        "soundfile==0.14.0",
+        "pyloudnorm==0.2.0",
+        "imageio-ffmpeg==0.8.2"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "kokoro-v1.0",
+      "title": "Kokoro v1.0 voice model (ONNX)",
+      "kind": "adapter",
+      "adapter": "fetch_url",
+      "adapter_args": {
+        "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
+        "sha256": "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5",
+        "file": "kokoro-v1.0.onnx",
+        "folder": "kokoro"
+      },
+      "size_gb": 0.33,
+      "license": "Apache-2.0",
+      "required": true,
+      "default": true,
+      "description": "The 82-million-parameter Kokoro model, exported to ONNX."
+    },
+    {
+      "id": "kokoro-voices-v1.0",
+      "title": "Kokoro v1.0 voices (54)",
+      "kind": "adapter",
+      "adapter": "fetch_url",
+      "adapter_args": {
+        "url": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+        "sha256": "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
+        "file": "voices-v1.0.bin",
+        "folder": "kokoro"
+      },
+      "size_gb": 0.03,
+      "license": "Apache-2.0",
+      "required": true,
+      "default": true
+    }
+  ],
+  "verify": "import kokoro_onnx, onnxruntime, espeakng_loader, soundfile, pyloudnorm; print('kokoro-onnx ok, onnxruntime', onnxruntime.__version__)",
+  "notes": [
+    "Hindi is read through eSpeak NG's Hindi pronunciation rules; for other Indian languages, and for Indian English voices, use Indic Parler-TTS."
+  ]
+}

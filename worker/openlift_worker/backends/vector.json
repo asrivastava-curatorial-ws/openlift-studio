@@ -1,0 +1,51 @@
+{
+  "id": "vector",
+  "title": "Vector tracing (VTracer)",
+  "summary": "Turns pictures — logos, scans, drawings, generated images — into editable SVG shapes for CorelDRAW, Inkscape and Illustrator. Runs on the CPU in seconds.",
+  "category": "graphics",
+  "capabilities": [
+    "image-to-svg"
+  ],
+  "compute": [
+    "cpu"
+  ],
+  "min_ram_gb": 4,
+  "recommended_ram_gb": 8,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.0."
+  },
+  "upstream": [
+    {
+      "name": "VTracer (visioncortex)",
+      "url": "https://github.com/visioncortex/vtracer",
+      "version": "1.0.0",
+      "license": "MIT OR Apache-2.0"
+    }
+  ],
+  "license": "MIT OR Apache-2.0",
+  "license_notes": "",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 0,
+  "recommended_vram_gb": 0,
+  "python": "3.12",
+  "approx_install_gb": 0.05,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "VTracer, Pillow",
+      "packages": [
+        "vtracer==1.0.0",
+        "pillow==12.3.0"
+      ]
+    }
+  ],
+  "verify": "import vtracer, PIL; print('vtracer ok, Pillow', PIL.__version__)",
+  "notes": []
+}

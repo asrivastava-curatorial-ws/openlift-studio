@@ -2,7 +2,13 @@
   "id": "trellis2",
   "title": "Image → textured 3D mesh (TRELLIS.2)",
   "summary": "Microsoft's 4B-parameter image-to-3D model: one photo in, a PBR-textured GLB mesh out. Linux only; compiles CUDA extensions once during install.",
-  "category": "generative",
+  "category": "3d",
+  "capabilities": ["image-to-3d", "pbr-texture"],
+  "compute": ["cuda"],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "non-commercial",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Image → textured mesh (512) + Unity asset", "seconds": 2252, "pipelines": ["image_to_mesh"]}]},
   "upstream": [
     {
       "name": "TRELLIS.2",

@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError, fileUrl, Json, pickPaths, reveal } from "../api";
 import { go, openInViewer, toast, useStore, ViewTarget } from "../store";
 import type { Loaded, Stage, Up } from "../viewer/stage";
+import { SendToMenu } from "./common";
 import { FsBrowser } from "./FsBrowser";
 import { Icon } from "./Icon";
+import { AnnotationTools } from "./ViewerTools";
+import { AudioView } from "./AudioView";
 
 const MODEL_RE = /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|splat|spz|ksplat|sog)$/i;
 // Converted to .glb by the worker first (CAD in the CAD tool's environment, the rest in Blender's).
@@ -11,12 +14,30 @@ const CAD_RE = /\.(step|stp|iges|igs|brep|brp)$/i;
 const CONVERT_RE = /\.(step|stp|iges|igs|brep|brp|usdz|usd|usda|usdc|blend|abc)$/i;
 const VIDEO_RE = /\.(mp4|webm|mov|m4v|mkv)$/i;
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
-const TEXT_RE = /\.(py|json|txt|log|csv|mtl)$/i;
+const TEXT_RE = /\.(py|json|txt|log|csv|mtl|lrc|srt|vtt)$/i;
+const AUDIO_RE = /\.(wav|flac|mp3|ogg|m4a|opus)$/i;
 const OPEN_EXT = ["glb", "gltf", "vrm", "obj", "stl", "ply", "fbx", "dae", "3mf", "splat", "spz", "ksplat", "sog",
   "step", "stp", "iges", "igs", "brep", "brp", "usdz", "usd", "usda", "usdc", "blend", "abc",
-  "json", "mp4", "webm", "mov", "m4v", "mkv", "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "py", "txt", "log", "csv", "mtl"];
+  "json", "mp4", "webm", "mov", "m4v", "mkv", "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "py", "txt", "log", "csv", "mtl",
+  "wav", "flac", "mp3", "ogg", "m4a", "opus", "lrc"];
 
 const base = (p: string) => p.split(/[\\/]/).pop() || p;
+
+const thumbed = new Set<string>();
+
+/** Shrink a screenshot (data URL) for the Library; "" when there is nothing to shrink. */
+async function downscale(dataUrl: string, width: number): Promise<string> {
+  const img = new Image();
+  img.src = dataUrl;
+  await img.decode();
+  if (!img.width) return "";
+  const c = document.createElement("canvas");
+  const scale = Math.min(1, width / img.width);
+  c.width = Math.round(img.width * scale);
+  c.height = Math.round(img.height * scale);
+  c.getContext("2d")?.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL("image/png");
+}
 
 /** A file referenced by `path` (texture, .bin, .mtl): relative names next to it; absolute paths written by
  *  another computer (common in FBX and MTL files) are looked for next to it by name. */
@@ -39,10 +60,11 @@ function previewRows(i: Json): [string, string][] {
   return rows;
 }
 
-function modeOf(t: ViewTarget): "3d" | "video" | "image" | "text" | "none" {
+function modeOf(t: ViewTarget): "3d" | "video" | "image" | "audio" | "text" | "none" {
   if (t.kind === "splat4d" || MODEL_RE.test(t.path) || CONVERT_RE.test(t.path)) return "3d";
   if (VIDEO_RE.test(t.path)) return "video";
   if (IMAGE_RE.test(t.path)) return "image";
+  if (AUDIO_RE.test(t.path)) return "audio";
   if (TEXT_RE.test(t.path)) return "text";
   return "none";
 }
@@ -54,6 +76,7 @@ function kindOf(path: string): string {
   if (MODEL_RE.test(path) || CONVERT_RE.test(path)) return "mesh";
   if (VIDEO_RE.test(path)) return "video";
   if (IMAGE_RE.test(path)) return "image";
+  if (AUDIO_RE.test(path)) return "audio";
   return "file";
 }
 
@@ -92,6 +115,7 @@ export function Viewer() {
             </select>
           )}
           <button class="btn small" onClick={open}><Icon name="folder" size={13} /> Open file…</button>
+          {view && <SendToMenu path={view.path} kind={view.kind} label={view.label} up={view.up} />}
           {view && <button class="btn small ghost" title="Show in folder" onClick={() => reveal(view.path)}><Icon name="folder" size={13} /></button>}
         </div>
       </div>
@@ -112,10 +136,10 @@ function Welcome({ recent }: { recent: Json[] }) {
           <div>Open a splat, 4D sequence, mesh, CAD model, point cloud, stereo video or image — from OpenLift or anywhere else.</div>
           <div class="small">Splats: .ply .splat .spz .ksplat .sog · Meshes: .glb .gltf .obj .stl .ply .fbx .dae .3mf .vrm · CAD: .step .iges .brep ·
             USD &amp; Blender: .usdz .usd .blend .abc · 4D: sequence.json</div>
-          <div class="small muted">CAD files open once the CAD tool is installed (Models); USD and .blend files need the Blender tool.</div>
+          <div class="small muted">CAD files open once the CAD engine is installed (Engines); USD and .blend files need the Blender engine.</div>
           {recent.slice(0, 6).map((a) => (
             <button key={a.path} class="btn small" style={{ maxWidth: 480 }} onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}>
-              <Icon name={a.kind === "splat" || a.kind === "splat4d" ? "sparkles" : a.kind === "video" ? "play" : "cube"} size={13} />
+              <Icon name={a.kind === "splat" || a.kind === "splat4d" ? "sparkles" : a.kind === "video" ? "play" : a.kind === "audio" ? "music" : "cube"} size={13} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{a.label} · {a.job}</span>
             </button>
           ))}
@@ -130,7 +154,7 @@ function Body({ t }: { t: ViewTarget }) {
   if (m === "3d") return <Scene3D t={t} />;
   if (m === "video") return (
     <div class="viewer" style={{ display: "flex", flexDirection: "column" }}>
-      <video src={fileUrl(t.path)} controls autoPlay loop muted playsInline style={{ flex: 1, minHeight: 0 }} />
+      <VideoView path={t.path} />
       <div class="muted small" style={{ padding: "8px 14px" }}>
         {/_(LRF?|RLF?|TBF?|VR180)\b|anaglyph|red_cyan|sbs/i.test(base(t.path)) ? "Stereo video — watch it in a VR player (Quest: Skybox, DeoVR, Moon) or on a 3D TV in side-by-side mode." : base(t.path)}
       </div>
@@ -141,6 +165,7 @@ function Body({ t }: { t: ViewTarget }) {
       <img src={fileUrl(t.path)} alt={t.label || ""} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
     </div>
   );
+  if (m === "audio") return <AudioView t={t} />;
   if (m === "text") return <TextView t={t} />;
   return <div class="empty">This file type can't be previewed here. Use “Show in folder” to open it in another program.</div>;
 }
@@ -182,6 +207,21 @@ function Scene3D({ t }: { t: ViewTarget }) {
   const [playing, setPlaying] = useState(true);
   const [cams, setCams] = useState({ n: 0, i: 0 });
   const [tris, setTris] = useState<number | null>(null);
+  const [upByUser, setUpByUser] = useState(0);
+  // the hotspot / measure tools sit just under the controls panel, which can wrap onto more lines
+  const root = useRef<HTMLDivElement>(null);
+  const controls = useRef<HTMLDivElement>(null);
+  const [toolsTop, setToolsTop] = useState(56);
+  useEffect(() => {
+    const el = controls.current, box = root.current;
+    if (!el || !box) return;
+    const place = () => setToolsTop(Math.round(el.getBoundingClientRect().bottom - box.getBoundingClientRect().top + 8));
+    place();
+    const ro = new ResizeObserver(place);
+    ro.observe(el);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [info]);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -232,6 +272,19 @@ function Scene3D({ t }: { t: ViewTarget }) {
         }
         setInfo(res);
         setStatus(null);
+        // A small picture for the Library, made once per file (worker keeps an existing one).
+        if (!thumbed.has(t.path)) {
+          thumbed.add(t.path);
+          const shot = s;
+          window.setTimeout(() => {
+            if (ctrl.signal.aborted || !shot || stage.current !== shot) return;
+            try {
+              downscale(shot.screenshot(), 384).then((png) => {
+                if (png) api("/api/thumbs", { method: "POST", body: { path: t.path, png, only_if_missing: true } }).catch(() => {});
+              }).catch(() => {});
+            } catch { /* no thumbnail */ }
+          }, 1800);
+        }
       } catch (e: any) {
         if (e?.name !== "AbortError") {
           setError(String(e?.message || e));
@@ -256,10 +309,11 @@ function Scene3D({ t }: { t: ViewTarget }) {
     if ("lod" in patch) setTris(s.setLod(n.lod));
     if ("point" in patch) s.setPointSize(n.point);
   };
-  const changeUp = (u: Up) => {
+  const changeUp = (u: Up, byUser = true) => {
     setUp(u);
     stage.current?.setUp(u);
     stage.current?.frameView();
+    if (byUser) setUpByUser((n) => n + 1);
   };
   const shot = async () => {
     const s = stage.current;
@@ -277,7 +331,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
   };
 
   return (
-    <div class="viewer">
+    <div class="viewer" ref={root}>
       <div ref={host} style={{ position: "absolute", inset: 0 }} />
       {status && (
         <div class="center"><div class="col" style={{ alignItems: "center", gap: 8, width: 320 }}>
@@ -286,7 +340,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
         </div></div>
       )}
       {error && <div class="center"><div class="callout err" style={{ maxWidth: 520, pointerEvents: "auto" }}>{error}
-        {needsTool && <div style={{ marginTop: 10 }}><button class="btn small" onClick={() => go("models")}>Open Models</button></div>}</div></div>}
+        {needsTool && <div style={{ marginTop: 10 }}><button class="btn small" onClick={() => go("engines")}>Open Engines</button></div>}</div></div>}
       {info && (
         <>
           <div class="hud">
@@ -296,7 +350,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
                 {info.info.map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={k + "v"}>{k === "Triangles" && tris !== null ? tris.toLocaleString("en-US") : v}</dd>])}
               </dl>
             </div>
-            <div class="panel row right" style={{ gap: 6 }}>
+            <div class="panel row right" style={{ gap: 6 }} ref={controls}>
               <select value={up} onChange={(e) => changeUp((e.target as HTMLSelectElement).value as Up)} style={{ width: "auto" }} title="Which axis points up in the file">
                 {UPS.map((u) => <option key={u.v} value={u.v}>{u.label}</option>)}
               </select>
@@ -309,6 +363,10 @@ function Scene3D({ t }: { t: ViewTarget }) {
               <button class="btn small" title="Save a screenshot" onClick={shot}><Icon name="camera" size={13} /></button>
             </div>
           </div>
+          {stage.current && (info.kind === "mesh" || info.kind === "splat") && (
+            <AnnotationTools stage={stage.current} path={t.path} splat={info.kind === "splat"} up={up} upSetByUser={upByUser} top={toolsTop}
+              onUp={(u) => { if (u !== up) changeUp(u, false); }} />
+          )}
           <div class="bottom">
             <div class="panel row" style={{ gap: 14 }}>
               <label class="check small"><input type="checkbox" checked={opts.grid} onChange={(e) => set({ grid: (e.target as HTMLInputElement).checked })} /> Grid</label>
@@ -344,5 +402,35 @@ function Scene3D({ t }: { t: ViewTarget }) {
         </>
       )}
     </div>
+  );
+}
+
+
+/** A video, with the subtitles of the same name beside it (.vtt, or .srt converted) shown as a caption track. */
+function VideoView({ path }: { path: string }) {
+  const [track, setTrack] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    let url: string | null = null;
+    setTrack(null);
+    (async () => {
+      const near = await api<Record<string, string>>(`/api/files/companions?path=${encodeURIComponent(path)}`);
+      for (const ext of ["vtt", "srt"]) {
+        if (!near[ext]) continue;
+        const r = await fetch(fileUrl(near[ext]));
+        if (!r.ok) continue;
+        let text = await r.text();
+        if (ext === "srt") text = "WEBVTT\n\n" + text.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2");
+        url = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+        if (alive) setTrack(url);
+        return;
+      }
+    })().catch(() => undefined);
+    return () => { alive = false; if (url) URL.revokeObjectURL(url); };
+  }, [path]);
+  return (
+    <video src={fileUrl(path)} controls autoPlay loop muted playsInline style={{ flex: 1, minHeight: 0 }} data-subtitles={track ? "yes" : "no"}>
+      {track && <track kind="subtitles" src={track} default label="Subtitles" />}
+    </video>
   );
 }

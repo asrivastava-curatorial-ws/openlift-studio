@@ -32,7 +32,7 @@ def main() -> None:
     missing = [v for v in paths.values() if not Path(v).exists()]
     if missing:
         _ol.fail("TripoSplat weights are incomplete: " + ", ".join(Path(m).name for m in missing) +
-                 ". Remove and re-download the model in Models.")
+                 ". Remove and re-download the model in Engines.")
     import torch
     if not torch.cuda.is_available():
         _ol.fail("PyTorch cannot see a CUDA GPU.")

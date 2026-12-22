@@ -162,5 +162,5 @@ def test_preview_endpoint(client, tmp_path):
     assert client.post("/api/preview", headers=h(), json={"path": str(f)}).status_code == 404
     f.write_text("ISO-10303-21;")
     r = client.post("/api/preview", headers=h(), json={"path": str(f)})
-    assert r.status_code == 409 and "Models" in r.json()["detail"]
+    assert r.status_code == 409 and "Engines" in r.json()["detail"]
     assert client.delete("/api/preview", headers=h()).json() == {"removed": 0}

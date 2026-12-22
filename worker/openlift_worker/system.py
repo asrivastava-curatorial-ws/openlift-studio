@@ -92,15 +92,106 @@ def nvcc_version(nvcc: str | Path) -> str | None:
     return m.group(1) if m else None
 
 
+# Shell settings that point compilers, CUDA or Python at another installation: an activated conda/mamba
+# environment or virtualenv, or a toolchain override. OpenLift's installs and jobs use the system compilers,
+# a system CUDA toolkit and their own uv-managed Python, so these are left out of every child process.
+# (An active conda env gave the 2.2.0 smoke test "'_Float32' does not name a type" while compiling llama.cpp.)
+SHELL_OVERRIDES = frozenset({
+    "VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE", "_PYTHON_SYSCONFIGDATA_NAME",
+    "CC", "CXX", "CPP", "CXXCPP", "FC", "F77", "F90", "F95", "AR", "AS", "LD", "NM", "RANLIB", "STRIP", "OBJCOPY",
+    "OBJDUMP", "READELF", "SIZE", "STRINGS", "ADDR2LINE", "CXXFILT", "ELFEDIT", "GPROF", "GCC", "GXX", "GCC_AR",
+    "GCC_NM", "GCC_RANLIB", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS", "FFLAGS", "FORTRANFLAGS", "DEBUG_CFLAGS",
+    "DEBUG_CXXFLAGS", "DEBUG_CPPFLAGS", "DEBUG_FFLAGS", "DEBUG_FORTRANFLAGS", "LDSHARED", "CPATH",
+    "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH", "LIBRARY_PATH", "CMAKE_ARGS", "CMAKE_PREFIX_PATH",
+    "CMAKE_GENERATOR", "MESON_ARGS", "NVCC_PREPEND_FLAGS", "NVCC_APPEND_FLAGS", "NVCC_CCBIN", "CUDAHOSTCXX",
+    "CUDACXX", "CUDAToolkit_ROOT", "CUDA_TOOLKIT_ROOT_DIR", "CUDA_ROOT", "CUDA_BIN_PATH", "HOST", "BUILD",
+    "build_alias", "host_alias", "CONDA_BUILD_SYSROOT",
+})
+SHELL_OVERRIDE_PREFIXES = ("CONDA_", "_CONDA", "MAMBA_", "_CE_")
+_PATH_LISTS = ("PATH", "LD_LIBRARY_PATH", "PKG_CONFIG_PATH", "CUDA_HOME", "CUDA_PATH")
+_SYSTEM_ROOTS = {"/", "/usr", "/usr/local", "/opt", "/bin", "/sbin", "/home", "/root", "/snap"}
+
+
+def foreign_roots(environ: dict | None = None) -> list[str]:
+    """Folders of an activated conda/mamba environment (and its base install) or virtualenv."""
+    environ = os.environ if environ is None else environ
+    roots: list[str] = []
+    for k, v in environ.items():
+        if v and (k in ("CONDA_PREFIX", "CONDA_ROOT", "MAMBA_ROOT_PREFIX", "VIRTUAL_ENV") or
+                  re.fullmatch(r"CONDA_PREFIX_\d+", k)):
+            roots.append(v)
+    for k in ("CONDA_EXE", "CONDA_PYTHON_EXE"):  # <base>/bin/conda, <base>/bin/python (Scripts\ on Windows)
+        if environ.get(k):
+            roots.append(str(Path(environ[k]).parent.parent))
+    home = str(Path.home())
+    out: list[str] = []
+    for r in roots:
+        try:
+            r = os.path.normcase(os.path.abspath(r))
+        except (OSError, ValueError):
+            continue
+        if r in _SYSTEM_ROOTS or r == os.path.normcase(home) or len(Path(r).parts) < 3 or r in out:
+            continue
+        out.append(r)
+    return out
+
+
+def _inside(path: str, roots: list[str]) -> bool:
+    try:
+        p = os.path.normcase(os.path.abspath(path))
+    except (OSError, ValueError):
+        return False
+    return any(p == r or p.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+
+
+def clean_env(environ: dict | None = None) -> tuple[dict[str, str], list[str]]:
+    """A copy of the environment without conda/venv activation and toolchain overrides.
+
+    Returns (env, removed): removed names the variables dropped and, as "PATH: <dir>", the path entries left out.
+    """
+    environ = dict(os.environ if environ is None else environ)
+    roots = foreign_roots(environ)
+    env: dict[str, str] = {}
+    removed: list[str] = []
+    for k, v in environ.items():
+        if k in SHELL_OVERRIDES or k.startswith(SHELL_OVERRIDE_PREFIXES):
+            removed.append(k)
+            continue
+        if k in _PATH_LISTS and roots:
+            parts = [x for x in v.split(os.pathsep) if x]
+            keep = [x for x in parts if not _inside(x, roots)]
+            removed += [f"{k}: {x}" for x in parts if x not in keep]
+            if not keep:
+                continue
+            v = os.pathsep.join(keep)
+        env[k] = v
+    return env, removed
+
+
+def describe_removed(removed: list[str]) -> str:
+    """One readable line for the install log about what clean_env() left out."""
+    names = [r for r in removed if ":" not in r]
+    dirs = [r.split(": ", 1)[1] for r in removed if r.startswith("PATH: ")]
+    bits = []
+    if any(n.startswith(SHELL_OVERRIDE_PREFIXES) for n in names) or dirs:
+        bits.append("the active conda/virtual environment" + (f" ({', '.join(dirs[:3])}{', …' if len(dirs) > 3 else ''})"
+                                                             if dirs else ""))
+    tool = [n for n in names if not n.startswith(SHELL_OVERRIDE_PREFIXES)]
+    if tool:
+        bits.append("these shell settings: " + ", ".join(tool[:12]) + (", …" if len(tool) > 12 else ""))
+    return "Ignoring " + " and ".join(bits) + ". OpenLift builds with the system compilers and toolkit." if bits else ""
+
+
 def list_system_cudas(cuda_home_override: str = "") -> list[dict]:
     """Every CUDA toolkit found, in search order: [{'cuda_home', 'nvcc', 'version'}]."""
     candidates: list[Path] = []
-    if cuda_home_override:
+    if cuda_home_override:  # set in Settings: used even inside a conda environment
         candidates.append(Path(cuda_home_override))
+    env, _ = clean_env()    # an activated conda env's nvcc or CUDA_HOME is not a system toolkit
     for var in ("CUDA_HOME", "CUDA_PATH"):
-        if os.environ.get(var):
-            candidates.append(Path(os.environ[var]))
-    which = shutil.which("nvcc")
+        if env.get(var):
+            candidates.append(Path(env[var]))
+    which = shutil.which("nvcc", path=env.get("PATH", ""))
     if which:
         candidates.append(Path(which).resolve().parent.parent)
     if sys.platform.startswith("linux"):
@@ -125,6 +216,23 @@ def list_system_cudas(cuda_home_override: str = "") -> list[dict]:
         if ver:
             found.append({"cuda_home": str(c), "nvcc": str(nvcc), "version": ver})
     return found
+
+
+def host_cxx_compilers() -> list[str]:
+    """Other versioned GNU C++ compilers on this PC (newest first), to try with nvcc when the default
+    ``g++`` is newer than the CUDA toolkit supports. Linux only; empty elsewhere."""
+    if not sys.platform.startswith("linux"):
+        return []
+    default = shutil.which("g++")
+    seen = {os.path.realpath(default)} if default else set()
+    found = []
+    for f in Path("/usr/bin").glob("g++-[0-9]*"):
+        m = re.fullmatch(r"g\+\+-(\d+)", f.name)
+        real = os.path.realpath(f)
+        if m and real not in seen:
+            seen.add(real)
+            found.append((int(m.group(1)), str(f)))
+    return [f for _, f in sorted(found, reverse=True)]
 
 
 def _version_tuple(v: str) -> tuple[int, ...]:

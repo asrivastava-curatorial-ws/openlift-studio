@@ -116,8 +116,8 @@ def run() -> int:
         colourful = sum(1 for r, g, b in rgb.getdata() if abs(r - b) > 60)
         check("viewer: OBJ uses its .mtl texture", colourful > 50, f"{colourful} coloured pixels")
 
-        # ---- Models → Source…
-        page.locator(".sidebar .nav", has_text="Models").click()
+        # ---- Engines → Source…
+        page.locator(".sidebar .nav", has_text="Engines").click()
         card = page.locator(".card", has_text="Auto-rigging (UniRig")
         card.locator(".card-head").first.click()
         row = card.locator("tr", has_text="UniRig skeleton + skinning checkpoints")

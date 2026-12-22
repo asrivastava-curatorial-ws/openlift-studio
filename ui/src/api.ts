@@ -133,6 +133,18 @@ export async function reveal(path: string) {
   await api("/api/fs/reveal", { method: "POST", body: { path } });
 }
 
+/** Open a file with the system's default program (an exhibit in the browser, a report, a package). */
+export async function openPath(path: string) {
+  if (isTauri()) {
+    try {
+      const { openPath: open } = await import("@tauri-apps/plugin-opener");
+      await open(path);
+      return;
+    } catch { /* fall back to showing it in its folder */ }
+  }
+  await reveal(path);
+}
+
 export async function openExternal(url: string) {
   if (isTauri()) {
     const { openUrl } = await import("@tauri-apps/plugin-opener");

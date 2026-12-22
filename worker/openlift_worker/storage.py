@@ -207,6 +207,7 @@ def _storage_items(paths: AppPaths, target: Path, *, tools: bool, include_jobs: 
                 add("python", e, target / "python" / e.name, "skip", copy_only=python_shared)
         add("models", paths.models, target / "models", "merge")
         add("cache", paths.cache, target / "cache", "merge")
+        add("voices", paths.voices, target / "voices", "merge")
     if include_jobs and paths.results.is_dir():
         for e in sorted(paths.results.iterdir()):
             # real job folders only (an index entry has job.ref and lives elsewhere)
@@ -664,7 +665,8 @@ def _prune_shared_python(paths: AppPaths, moved_to: Path, log: Callable[[str], N
 
 
 def _cleanup_old_root(old: Path, paths: AppPaths, was_custom: bool, log: Callable[[str], None]) -> None:
-    names = ("envs", "src", "python", "models", "cache", "jobs") if was_custom else ("src", "models", "cache")
+    names = (("envs", "src", "python", "models", "cache", "voices", "jobs") if was_custom
+             else ("src", "models", "cache", "voices"))
     for n in names:
         d = old / n
         if d.is_dir():

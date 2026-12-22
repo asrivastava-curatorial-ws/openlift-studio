@@ -15,7 +15,12 @@ BUNDLED = [
     ("Preact", "10.x", "MIT", "https://github.com/preactjs/preact"),
     ("three.js", "0.180.0", "MIT", "https://github.com/mrdoob/three.js"),
     ("Spark (Gaussian splat renderer)", "2.4.0", "MIT", "https://github.com/sparkjsdev/spark"),
+    ("Draco decoder", "three.js 0.180.0 copy", "Apache-2.0", "https://github.com/google/draco"),
+    ("Basis Universal transcoder", "three.js 0.180.0 copy", "Apache-2.0", "https://github.com/BinomialLLC/basis_universal"),
+    ("meshoptimizer decoder", "three.js 0.180.0 copy", "MIT", "https://github.com/zeux/meshoptimizer"),
     ("JetBrains Mono (via @fontsource)", "5.x", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono"),
+    ("Noto Sans, Noto Sans Devanagari, Noto Sans Kannada (exhibit viewer, via @fontsource)", "5.x", "OFL-1.1",
+     "https://github.com/notofonts"),
 ]
 CORE_PY = [
     ("FastAPI / Starlette", "MIT / BSD-3-Clause"), ("Uvicorn", "BSD-3-Clause"), ("Pydantic", "MIT"),
@@ -32,7 +37,7 @@ def main() -> None:
     w("OpenLift Studio is free software under the GNU General Public License v3.0 or later (see LICENSE).\n")
     w("The installer contains only OpenLift's own code and the components listed under *Bundled*. The research")
     w("projects and model weights listed under *Installed on demand* are **not** shipped with OpenLift: when you")
-    w("install a tool in the Models page, OpenLift downloads them from their original publishers (GitHub, PyPI,")
+    w("install an engine in the Engines page, OpenLift downloads them from their original publishers (GitHub, PyPI,")
     w("Hugging Face) at the pinned versions shown, without modifying them. Each keeps its own licence, which you")
     w("accept by installing it. Entries marked **non-commercial** may not be used for commercial work without a")
     w("separate licence from their owners.\n")
@@ -60,7 +65,9 @@ def main() -> None:
             w("| Weights | Source | Licence |")
             w("|---|---|---|")
             for s in m["models"]:
-                src = f"[{s['repo']}](https://huggingface.co/{s['repo']})" if s.get("repo") else "upstream release"
+                url = (s.get("adapter_args") or {}).get("url")
+                src = (f"[{s['repo']}](https://huggingface.co/{s['repo']})" if s.get("repo")
+                       else f"[{url.split('/')[2]}]({url})" if url else "upstream release")
                 lic = s.get("license") or "—"
                 if "non-commercial" in lic.lower():
                     lic = lic.replace("(non-commercial)", "(**non-commercial**)")

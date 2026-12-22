@@ -1,0 +1,123 @@
+{
+  "id": "parler",
+  "title": "Indic Parler-TTS (AI4Bharat)",
+  "summary": "Narration in English and 20 Indian languages — Hindi, Kannada, Tamil, Telugu, Malayalam, Marathi, Bengali, Gujarati, Odia and more — in named Indian voices whose delivery you describe.",
+  "category": "audio",
+  "capabilities": [
+    "text-to-speech"
+  ],
+  "compute": [
+    "cuda",
+    "cpu"
+  ],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.2. Built against parler-tts 0.2.3 and tested here with a scripted stand-in; the GPU smoke test (`tts` case) is the first real run."
+  },
+  "upstream": [
+    {
+      "name": "Indic Parler-TTS (AI4Bharat)",
+      "url": "https://huggingface.co/ai4bharat/indic-parler-tts",
+      "version": "main",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Parler-TTS (Hugging Face)",
+      "url": "https://github.com/huggingface/parler-tts",
+      "version": "0.2.3",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Descript Audio Codec",
+      "url": "https://github.com/descriptinc/descript-audio-codec",
+      "version": "1.0.0",
+      "license": "MIT"
+    },
+    {
+      "name": "Flan-T5 large tokenizer (Google)",
+      "url": "https://huggingface.co/google/flan-t5-large",
+      "version": "main",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "FFmpeg (imageio-ffmpeg static build)",
+      "url": "https://github.com/imageio/imageio-ffmpeg",
+      "version": "0.8.2",
+      "license": "BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0"
+    }
+  ],
+  "license": "Apache-2.0 (model and code); MIT (audio codec)",
+  "license_notes": "Free and open, commercial use allowed. The weights are gated: accept AI4Bharat's terms on Hugging Face and add your token in Settings.",
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 4,
+  "recommended_vram_gb": 6,
+  "python": "3.11",
+  "approx_install_gb": 6.5,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.6.0 (CUDA 12.4)",
+      "torch": "2.6.0",
+      "torchvision": "0.21.0",
+      "torchaudio": "2.6.0",
+      "cuda": "cu124"
+    },
+    {
+      "type": "pip",
+      "title": "Parler-TTS, Transformers 4.46.1, audio libraries",
+      "packages": [
+        "setuptools>=69,<80",
+        "parler-tts==0.2.3",
+        "transformers==4.46.1",
+        "sentencepiece==0.2.0",
+        "protobuf==4.25.8",
+        "numpy==1.26.4",
+        "scipy==1.14.1",
+        "soundfile==0.13.1",
+        "pyloudnorm==0.1.1",
+        "imageio-ffmpeg==0.8.2"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "indic-parler-tts",
+      "title": "Indic Parler-TTS (0.9B)",
+      "repo": "ai4bharat/indic-parler-tts",
+      "size_gb": 3.77,
+      "license": "Apache-2.0",
+      "gated": true,
+      "required": true,
+      "default": true,
+      "description": "Gated: accept AI4Bharat's terms on its Hugging Face page and add a token in Settings first."
+    },
+    {
+      "id": "flan-t5-large-tokenizer",
+      "title": "Voice-description tokenizer (Flan-T5)",
+      "repo": "google/flan-t5-large",
+      "allow_patterns": [
+        "config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+        "spiece.model"
+      ],
+      "size_gb": 0.01,
+      "license": "Apache-2.0",
+      "required": true,
+      "default": true
+    }
+  ],
+  "verify": "import torch, parler_tts, transformers; from parler_tts import ParlerTTSForConditionalGeneration; print('torch', torch.__version__, torch.cuda.is_available(), 'transformers', transformers.__version__)",
+  "notes": [
+    "Named speakers keep one voice through a narration: Divya and Rohit (Hindi), Anu and Suresh (Kannada), Mary and Thoma (English), Lalitha and Prakash (Telugu), Anjali and Harish (Malayalam), Sunita and Sanjay (Marathi), Aditi and Arjun (Bengali), Jaya (Tamil).",
+    "About 2 GB of GPU memory; runs on the CPU too, roughly ten times slower than real time."
+  ]
+}

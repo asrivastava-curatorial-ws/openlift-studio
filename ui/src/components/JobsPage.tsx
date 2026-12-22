@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { api, fmtDuration, fmtTime, Json, reveal } from "../api";
-import { openInViewer, setState, toast, useAsInput, useStore } from "../store";
+import { api, openPath, fileUrl, fmtBytes, fmtDuration, fmtTime, Json, reveal } from "../api";
+import { go, openInViewer, setState, toast, useStore } from "../store";
+import { LicenceBadge, SendToMenu } from "./common";
 import { Icon } from "./Icon";
 
 const STATUS_BADGE: Record<string, string> = {
@@ -16,27 +17,85 @@ export function Progress({ value, status }: { value: number; status?: string }) 
   return <div class={`progress ${cls}`}><div style={{ width: `${Math.round((value || 0) * 100)}%` }} /></div>;
 }
 
+const UNSUCCESSFUL = ["failed", "cancelled", "interrupted"];
+const FINISHED = ["succeeded", ...UNSUCCESSFUL];
+const CLEANUPS: { label: string; hint: string; body: Json }[] = [
+  { label: "Failed, cancelled and interrupted jobs", hint: "Their folders hold only partial results and logs",
+    body: { statuses: UNSUCCESSFUL } },
+  ...[7, 30, 90].map((d) => ({ label: `Finished jobs older than ${d} days`, hint: "Results included; House styles are kept",
+    body: { statuses: FINISHED, older_than_days: d } })),
+];
+
+/** Jobs → Clean up: preview what a cleanup would delete, confirm, then delete in one go. */
+function CleanupMenu() {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [open]);
+  const run = async (c: (typeof CLEANUPS)[number]) => {
+    setOpen(false);
+    setBusy(true);
+    try {
+      const p = await api("/api/jobs/cleanup", { method: "POST", body: { ...c.body, dry_run: true } });
+      if (!p.count) {
+        toast("info", `Nothing to clean up: no ${c.label.toLowerCase()}.` + (p.kept_styles ? " House style jobs are kept." : ""));
+        return;
+      }
+      const size = fmtBytes(p.bytes / 2 ** 30);
+      const results = c.body.statuses.includes("succeeded") ? ` ${p.count > 1 ? "Their" : "Its"} results are deleted too.` : "";
+      const kept = p.kept_styles ? ` ${p.kept_styles} House style job(s) are kept: Text → Song uses their folders.` : "";
+      const what = p.count > 1 ? `${p.count} jobs and their folders` : "1 job and its folder";
+      if (!confirm(`Delete ${what} (${size})?${results}${kept}`)) return;
+      const r = await api("/api/jobs/cleanup", { method: "POST", body: c.body });
+      setState({ selectedJob: null });
+      toast("ok", `Deleted ${r.count} job${r.count === 1 ? "" : "s"} · ${size} freed`);
+    } catch (e: any) { toast("err", e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div class="menu-anchor" ref={ref}>
+      <button class="btn small" title="Delete failed or old jobs and their folders" disabled={busy} onClick={() => setOpen(!open)}>
+        {busy ? <span class="spin" /> : <Icon name="trash" size={13} />}<span class="lbl"> Clean up</span></button>
+      {open && (
+        <div class="menu">
+          {CLEANUPS.map((c) => (
+            <div key={c.label} class="menu-item" onClick={() => run(c)}>
+              <Icon name="trash" size={14} /><div><div>{c.label}</div><div class="muted small">{c.hint}</div></div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function JobsPage() {
   const jobs = useStore((s) => s.jobs);
   const selected = useStore((s) => s.selectedJob);
   const list = Object.values(jobs).sort((a, b) => b.created - a.created);
-  const [filter, setFilter] = useState<"all" | "pipeline" | "install">("all");
-  const shown = list.filter((j) => filter === "all" || j.kind === filter);
-  const current = selected ? jobs[selected] : shown[0];
+  const [filter, setFilter] = useState<"all" | "pipeline" | "install" | "failed">("all");
+  const shown = list.filter((j) => filter === "all" || (filter === "failed" ? UNSUCCESSFUL.includes(j.status) : j.kind === filter));
+  const current = (selected && shown.find((j) => j.id === selected)) || shown[0];
+  const nFailed = list.filter((j) => UNSUCCESSFUL.includes(j.status)).length;
   return (
     <>
       <div class="topbar">
         <h1>Jobs</h1>
         <div class="row">
-          {(["all", "pipeline", "install"] as const).map((f) => (
+          {(["all", "pipeline", "install", "failed"] as const).map((f) => (
             <button key={f} class={`btn small ${filter === f ? "blue" : ""}`} onClick={() => setFilter(f)}>
-              {f === "all" ? "All" : f === "pipeline" ? "Pipelines" : "Installs"}
+              {f === "all" ? "All" : f === "pipeline" ? "Pipelines" : f === "install" ? "Installs" : `Failed (${nFailed})`}
             </button>
           ))}
+          <CleanupMenu />
         </div>
       </div>
       <div class="content">
-        {shown.length === 0 ? <div class="empty">No jobs yet. Start one from Create.</div> : (
+        {shown.length === 0 ? <div class="empty">No jobs yet. <a href="#" onClick={(e) => { e.preventDefault(); go("home"); }}>Start one from Home.</a></div> : (
           <div class="jobs">
             <div class="job-list">
               {shown.map((j) => (
@@ -64,7 +123,7 @@ export function JobsPage() {
 const ART_ICON: Record<string, string> = { splat: "sparkles", splat4d: "film", mesh: "cube", cad: "ruler", code: "code", video: "play",
   image: "eye", folder: "folder", pointcloud: "sparkles", file: "file" };
 
-function JobDetail({ id }: { id: string }) {
+export function JobDetail({ id }: { id: string }) {
   const job = useStore((s) => s.jobs[id]);
   const [log, setLog] = useState("");
   const [tab, setTab] = useState<"overview" | "log">("overview");
@@ -105,12 +164,12 @@ function JobDetail({ id }: { id: string }) {
         <div class="row right">
           {preview && <button class="btn small blue" title={preview.label}
             onClick={() => openInViewer({ path: preview.path, kind: preview.kind, label: preview.label, up: preview.up })}>
-            <Icon name="eye" size={13} /> Live preview</button>}
+            <Icon name="eye" size={13} /><span class="lbl"> Live preview</span></button>}
           {(job.status === "running" || job.status === "queued") &&
-            <button class="btn small danger" onClick={() => act(`/api/jobs/${id}/cancel`, "POST", "Cancelling…")}><Icon name="stop" size={13} /> Cancel</button>}
+            <button class="btn small danger" onClick={() => act(`/api/jobs/${id}/cancel`, "POST", "Cancelling…")}><Icon name="stop" size={13} /><span class="lbl"> Cancel</span></button>}
           {["failed", "cancelled", "interrupted", "succeeded"].includes(job.status) && job.kind !== "maintenance" &&
-            <button class="btn small" onClick={() => act(`/api/jobs/${id}/rerun`, "POST", "Started again")}><Icon name="refresh" size={13} /> Run again</button>}
-          <button class="btn small" onClick={() => reveal(job.job_dir)}><Icon name="folder" size={13} /> Folder</button>
+            <button class="btn small" title="Run again" onClick={() => act(`/api/jobs/${id}/rerun`, "POST", "Started again")}><Icon name="refresh" size={13} /><span class="lbl"> Run again</span></button>}
+          <button class="btn small" title="Open the job folder" onClick={() => reveal(job.job_dir)}><Icon name="folder" size={13} /><span class="lbl"> Folder</span></button>
           {!["running", "queued"].includes(job.status) &&
             <button class="btn small danger" onClick={() => confirm("Delete this job and its files?") && act(`/api/jobs/${id}`, "DELETE", "Deleted")}><Icon name="trash" size={13} /></button>}
         </div>
@@ -150,6 +209,7 @@ function JobDetail({ id }: { id: string }) {
                 {mainArtifacts.map((a: Json) => <Artifact key={a.path} a={a} />)}
               </div>
             )}
+            {job.provenance?.engines && <Provenance pv={job.provenance} />}
           </>
         )}
       </div>
@@ -160,31 +220,44 @@ function JobDetail({ id }: { id: string }) {
 function Artifact({ a }: { a: Json }) {
   const viewable = ["splat", "splat4d", "mesh", "video", "image", "pointcloud", "code", "cad"].includes(a.kind) ||
     /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|step|stp|iges|igs|brep|usdz|usd|blend|splat|spz|mp4|webm|png|jpg|jpeg|webp|py|json)$/i.test(a.path);
-  const isMesh = a.kind === "mesh" && /\.(glb|gltf|obj|stl|ply)$/i.test(a.path);
   return (
     <div class="artifact">
-      <Icon name={ART_ICON[a.kind] || "file"} />
+      {a.kind === "image" ? <img class="art-thumb" src={fileUrl(a.path)} alt="" loading="lazy" /> : <Icon name={ART_ICON[a.kind] || "file"} />}
       <div style={{ minWidth: 0 }}>
         <div>{a.label}</div>
         <div class="path" title={a.path}>{"\u200E" + a.path + "\u200E"}</div>
       </div>
       <div class="row" style={{ flexWrap: "nowrap" }}>
         {viewable && <button class="btn small" onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}><Icon name="eye" size={13} /> View</button>}
-        {isMesh && !/\.stl$/i.test(a.path) && (
-          <select class="btn small" style={{ width: "auto" }} onChange={(e) => {
-            const v = (e.target as HTMLSelectElement).value;
-            (e.target as HTMLSelectElement).value = "";
-            if (v) useAsInput(v, v === "parametric_cad" ? { source: a.path } : { mesh: a.path });
-          }}>
-            <option value="">Use in…</option>
-            <option value="mesh_to_cad">CAD files</option>
-            <option value="game_ready">Game-ready asset</option>
-            <option value="auto_rig">Auto-rig</option>
-            <option value="parametric_cad">Parametric CAD</option>
-          </select>
-        )}
+        {/\.html?$/i.test(a.path) && <button class="btn small" title="Open with the default browser" onClick={() => openPath(a.path)}><Icon name="monitor" size={13} /> Open</button>}
+        <SendToMenu path={a.path} kind={a.kind} label={a.label} up={a.up} />
         <button class="btn small ghost" title="Show in folder" onClick={() => reveal(a.path)}><Icon name="folder" size={13} /></button>
       </div>
     </div>
+  );
+}
+
+/** What made this job's results: engines with their pinned sources and weights, the hardware and
+ *  the peak memory use (recorded since 2.0). */
+function Provenance({ pv }: { pv: Json }) {
+  return (
+    <details class="prov-box">
+      <summary>How these results were made</summary>
+      <div class="col small">
+        {Object.entries(pv.engines || {}).map(([id, e]: [string, any]) => (
+          <div key={id} class="prov">
+            <div class="row"><b>{e.title}</b><LicenceBadge cls={e.licence} /></div>
+            {Object.entries(e.sources || {}).map(([k, v]: [string, any]) => <div key={k} class="muted">source {k} @ {String(v).slice(0, 10)}</div>)}
+            {Object.entries(e.models || {}).map(([k, v]: [string, any]) => (
+              <div key={k} class="muted">weights {v.repo || k}{v.commit ? ` @ ${String(v.commit).slice(0, 10)}` : ""}</div>))}
+            {e.recipe && <div class="muted">install recipe {e.recipe}</div>}
+          </div>
+        ))}
+        <div class="muted">OpenLift {pv.app}{pv.hardware?.gpu ? ` · ${pv.hardware.gpu}` : ""}{pv.hardware?.os ? ` · ${pv.hardware.os}` : ""}
+          {pv.seconds ? ` · ${fmtDuration(pv.seconds)}` : ""}</div>
+        {pv.peak?.gpu_mem_peak_mb != null && <div class="muted">Peak GPU memory in use: {(pv.peak.gpu_mem_peak_mb / 1024).toFixed(1)} GB
+          (about {(pv.peak.gpu_mem_job_mb / 1024).toFixed(1)} GB for this job) · peak RAM {pv.peak.ram_peak_gb} GB</div>}
+      </div>
+    </details>
   );
 }

@@ -75,7 +75,7 @@ class PreviewService:
             # an environment marked "update available" still converts files fine
             if state not in ("installed", "ready", "outdated") or not self.paths.env_python(m.id).exists():
                 raise PreviewError(409, f"Showing {p.suffix.lower()} files needs “{m.title}”. "
-                                        f"Install it in Models, then open the file again.")
+                                        f"Install it in Engines, then open the file again.")
             out_dir.mkdir(parents=True, exist_ok=True)
             spec_path = out_dir / f"{key}.spec.json"
             spec_path.write_text(json.dumps({"input": str(p), "output": str(out), "info": str(info_path)}), "utf-8")

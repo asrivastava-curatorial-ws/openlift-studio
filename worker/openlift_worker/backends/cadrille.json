@@ -3,6 +3,12 @@
   "title": "Parametric CAD from shape (cadrille) — experimental",
   "summary": "Writes editable CadQuery Python code that rebuilds a mechanical part from its mesh (plates, brackets, housings). Not suited to organic shapes.",
   "category": "cad",
+  "capabilities": ["mesh-to-parametric-cad", "image-to-parametric-cad"],
+  "compute": ["cuda"],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "non-commercial",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Mesh → parametric CAD (2 candidates)", "seconds": 18, "pipelines": ["parametric_cad"]}]},
   "upstream": [
     {"name": "cadrille (ICLR 2026)", "url": "https://github.com/col14m/cadrille", "version": "d72acc6 (2026-09-01)", "license": "Apache-2.0"},
     {"name": "Qwen2-VL-2B-Instruct (processor files)", "url": "https://huggingface.co/Qwen/Qwen2-VL-2B-Instruct", "version": "", "license": "Apache-2.0"}

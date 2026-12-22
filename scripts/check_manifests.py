@@ -80,6 +80,22 @@ def compile_reqs(uv: str, reqs: list[str], python: str, platform: str) -> tuple[
         return r.returncode == 0, out
 
 
+# Releases that need NumPy 2 at runtime without saying so in their metadata, so a resolver happily pairs them
+# with numpy 1.x and the import fails later ("pyarrow requires NumPy 2.0 or newer": IndicF5, 2.3.0 GPU run).
+# The first version of each that does; checked by importing the wheels with numpy 1.26.4.
+NUMPY2_AT_RUNTIME = {"pyarrow": (26, 0, 0)}
+
+
+def runtime_conflicts(pins: dict[str, str]) -> list[str]:
+    """Resolved pins that pass the resolver but fail to import beside numpy 1.x."""
+    def ver(v: str) -> tuple[int, ...]:
+        return tuple(int(x) for x in v.split("+")[0].split(".")[:3] if x.isdigit())
+    if not pins.get("numpy") or ver(pins["numpy"])[:1] != (1,):
+        return []
+    return [f"{name} {pins[name]} needs NumPy 2 at runtime (pin {name} below {'.'.join(map(str, first))})"
+            for name, first in NUMPY2_AT_RUNTIME.items() if name in pins and ver(pins[name]) >= first]
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--upstream", default=str(ROOT / ".upstream"), help="pinned upstream checkouts (scripts/fetch_upstream.sh)")
@@ -108,7 +124,13 @@ def main() -> int:
             if ok:
                 pins = {ln.split("==")[0]: ln.split("==")[1] for ln in out.splitlines() if "==" in ln and not ln.startswith("#")}
                 key = ", ".join(f"{k} {pins[k]}" for k in ("torch", "numpy") if k in pins)
-                print(f"OK    {m['id']:10s} {platform:7s} {len(pins):3d} packages ({key})")
+                problems = runtime_conflicts(pins)
+                if problems:
+                    failed += 1
+                    print(f"FAIL  {m['id']:10s} {platform:7s} resolves, but will not import:\n"
+                          + "\n".join("      " + x for x in problems))
+                else:
+                    print(f"OK    {m['id']:10s} {platform:7s} {len(pins):3d} packages ({key})")
             else:
                 failed += 1
                 print(f"FAIL  {m['id']:10s} {platform:7s}\n" + "\n".join("      " + ln for ln in out.strip().splitlines()))

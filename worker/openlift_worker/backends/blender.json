@@ -2,7 +2,13 @@
   "id": "blender",
   "title": "Engine exporter (Blender bpy: FBX, USDZ)",
   "summary": "Converts game-ready GLB assets to FBX (Unity, Unreal, Maya) and USDZ (Apple AR) with embedded textures, using Blender 4.2 LTS as a Python module. No Blender install needed.",
-  "category": "game",
+  "category": "export",
+  "capabilities": ["fbx-export", "usdz-export", "dcc-preview"],
+  "compute": ["cpu"],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "foss",
+  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Mesh → Unreal asset + FBX", "seconds": 19, "pipelines": ["game_ready"]}]},
   "upstream": [
     {"name": "Blender as a Python module (bpy 4.2 LTS)", "url": "https://pypi.org/project/bpy/", "version": "4.2.0", "license": "GPL-3.0"}
   ],

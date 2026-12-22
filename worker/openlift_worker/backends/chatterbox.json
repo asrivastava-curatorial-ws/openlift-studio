@@ -1,0 +1,132 @@
+{
+  "id": "chatterbox",
+  "title": "Chatterbox voice cloning (Resemble AI)",
+  "summary": "Narration in a cloned voice in 23 languages, including English and Hindi, from 10–30 s of the person speaking, and a voice changer that turns any recording into one of your voices.",
+  "category": "audio",
+  "capabilities": [
+    "voice-cloning",
+    "text-to-speech",
+    "voice-conversion"
+  ],
+  "compute": [
+    "cuda",
+    "cpu"
+  ],
+  "min_ram_gb": 8,
+  "recommended_ram_gb": 16,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.3. Built against Chatterbox at commit ab55923c (0.1.7, Multilingual V3 weights) and tested here with a scripted stand-in of its API; the GPU smoke test (`voices` case) is the first real run."
+  },
+  "upstream": [
+    {
+      "name": "Chatterbox (Resemble AI)",
+      "url": "https://github.com/resemble-ai/chatterbox",
+      "version": "ab55923c (0.1.7)",
+      "license": "MIT"
+    },
+    {
+      "name": "Chatterbox weights: Multilingual V3, voice encoder, S3Gen",
+      "url": "https://huggingface.co/ResembleAI/chatterbox",
+      "version": "5bb1f6ee",
+      "license": "MIT"
+    },
+    {
+      "name": "PerTh watermarker (Resemble AI)",
+      "url": "https://github.com/resemble-ai/Perth",
+      "version": "1.0.1",
+      "license": "MIT"
+    },
+    {
+      "name": "FFmpeg (imageio-ffmpeg static build)",
+      "url": "https://github.com/imageio/imageio-ffmpeg",
+      "version": "0.8.2",
+      "license": "BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0"
+    }
+  ],
+  "license": "MIT (code and weights)",
+  "license_notes": "Free and open, commercial use allowed. Clone only your own voice, or the voice of someone who agreed to it: OpenLift asks for that and records it with every voice, and every file made with a cloned voice carries an inaudible PerTh watermark.",
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 6,
+  "recommended_vram_gb": 8,
+  "python": "3.11",
+  "approx_install_gb": 9.0,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.6.0 (CUDA 12.4)",
+      "torch": "2.6.0",
+      "torchvision": "0.21.0",
+      "torchaudio": "2.6.0",
+      "cuda": "cu124"
+    },
+    {
+      "type": "pip",
+      "title": "Chatterbox's dependencies (pinned as upstream), audio libraries",
+      "packages": [
+        "setuptools>=69,<80",
+        "numpy==1.26.4",
+        "librosa==0.11.0",
+        "s3tokenizer==0.3.0",
+        "transformers==5.2.0",
+        "diffusers==0.29.0",
+        "resemble-perth==1.0.1",
+        "conformer==0.3.2",
+        "safetensors==0.5.3",
+        "spacy-pkuseg==1.0.2",
+        "pykakasi==2.3.0",
+        "omegaconf==2.4.0",
+        "pyloudnorm==0.1.1",
+        "soundfile==0.13.1",
+        "scipy==1.14.1",
+        "imageio-ffmpeg==0.8.2"
+      ]
+    },
+    {
+      "type": "git",
+      "title": "Chatterbox source (pinned)",
+      "url": "https://github.com/resemble-ai/chatterbox.git",
+      "rev": "ab55923c27757c90cfcc407baa57dc25a7d25217",
+      "dest": "chatterbox"
+    },
+    {
+      "type": "pip",
+      "title": "Chatterbox (without its web demo)",
+      "no_deps": true,
+      "packages": [
+        "{src}/chatterbox"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "chatterbox-multilingual",
+      "title": "Chatterbox Multilingual V3, voice encoder and S3Gen (0.5B)",
+      "repo": "ResembleAI/chatterbox",
+      "revision": "5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18",
+      "allow_patterns": [
+        "ve.pt",
+        "t3_mtl23ls_v3.safetensors",
+        "s3gen.pt",
+        "grapheme_mtl_merged_expanded_v1.json",
+        "conds.pt",
+        "Cangjie5_TC.json"
+      ],
+      "size_gb": 3.3,
+      "license": "MIT",
+      "required": true,
+      "default": true,
+      "description": "Speaks 23 languages in a cloned voice; the same S3Gen weights change voices in recordings."
+    }
+  ],
+  "verify": "import torch, perth; from chatterbox.mtl_tts import ChatterboxMultilingualTTS, SUPPORTED_LANGUAGES; from chatterbox.vc import ChatterboxVC; print('torch', torch.__version__, torch.cuda.is_available(), len(SUPPORTED_LANGUAGES), 'languages')",
+  "notes": [
+    "Languages: Arabic, Chinese, Danish, Dutch, English, Finnish, French, German, Greek, Hebrew, Hindi, Italian, Japanese, Korean, Malay, Norwegian, Polish, Portuguese, Russian, Spanish, Swahili, Swedish, Turkish.",
+    "Clone only your own voice, or the voice of someone who agreed to it: OpenLift asks for that and records it with every voice, and every file made with a cloned voice carries an inaudible PerTh watermark."
+  ]
+}

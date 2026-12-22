@@ -1,0 +1,97 @@
+{
+  "id": "audiotools",
+  "title": "Audio & video tools",
+  "summary": "Kiosk-ready sound (the same loudness everywhere, safe peaks, seamless loops), narration over music, karaoke lyric videos and captioned copies of videos. Runs on any PC, no GPU.",
+  "category": "audio",
+  "capabilities": [
+    "audio-finishing",
+    "audio-mixing",
+    "lyric-video",
+    "caption-burn-in"
+  ],
+  "compute": [
+    "cpu"
+  ],
+  "min_ram_gb": 4,
+  "recommended_ram_gb": 8,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.2. Every tool here was run end to end in OpenLift's test environment (CPU, Linux): kiosk finishing checked with ffmpeg's EBU R128 meter, the music dip under a voice measured at 12 dB, lyric videos and burned-in captions in English, Hindi and Kannada. Not yet run on your PC."
+  },
+  "upstream": [
+    {
+      "name": "FFmpeg (imageio-ffmpeg static build)",
+      "url": "https://github.com/imageio/imageio-ffmpeg",
+      "version": "0.8.2",
+      "license": "BSD-2-Clause (wrapper); FFmpeg binary GPL-3.0"
+    },
+    {
+      "name": "pyloudnorm",
+      "url": "https://github.com/csteinmetz1/pyloudnorm",
+      "version": "0.2.0",
+      "license": "MIT"
+    },
+    {
+      "name": "python-soundfile (libsndfile)",
+      "url": "https://github.com/bastibe/python-soundfile",
+      "version": "0.14.0",
+      "license": "BSD-3-Clause (libsndfile: LGPL-2.1)"
+    },
+    {
+      "name": "NumPy",
+      "url": "https://numpy.org",
+      "version": "2.3.5",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "SciPy",
+      "url": "https://scipy.org",
+      "version": "1.16.3",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "Pillow (with HarfBuzz/raqm text shaping)",
+      "url": "https://python-pillow.github.io",
+      "version": "12.3.0",
+      "license": "MIT-CMU"
+    },
+    {
+      "name": "Noto Sans fonts (bundled)",
+      "url": "https://github.com/notofonts",
+      "version": "2.x",
+      "license": "OFL-1.1"
+    }
+  ],
+  "license": "GPL-3.0 (OpenLift's audio tools) with BSD/MIT libraries; FFmpeg GPL-3.0; Noto fonts OFL-1.1",
+  "license_notes": "Everything is free and open source. What you make with it is yours.",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "min_vram_gb": 0,
+  "recommended_vram_gb": 0,
+  "python": "3.12",
+  "approx_install_gb": 0.25,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "NumPy, SciPy, soundfile, pyloudnorm, FFmpeg, Pillow",
+      "packages": [
+        "numpy==2.3.5",
+        "scipy==1.16.3",
+        "soundfile==0.14.0",
+        "pyloudnorm==0.2.0",
+        "imageio-ffmpeg==0.8.2",
+        "pillow==12.3.0"
+      ]
+    }
+  ],
+  "verify": "import numpy, scipy, soundfile, pyloudnorm, imageio_ffmpeg; from PIL import features; print('ffmpeg', imageio_ffmpeg.get_ffmpeg_exe(), 'raqm', features.check('raqm'))",
+  "notes": [
+    "Loudness follows ITU-R BS.1770 / EBU R128 (integrated LUFS with gating) and true peak is measured 4× oversampled.",
+    "Lyric videos and captions draw Latin, Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada and Malayalam with the bundled Noto fonts."
+  ]
+}
