@@ -1,0 +1,49 @@
+{
+  "id": "pixal3d",
+  "title": "Image → 3D, true to the picture (Pixal3D, on TRELLIS.2)",
+  "summary": "Tencent ARC's Pixal3D: a TRELLIS.2 model trained to follow the input picture pixel by pixel, so shapes, patterns and lettering stay where the photo shows them. Uses the TRELLIS.2 engine's packages, so it installs in a minute.",
+  "category": "3d",
+  "capabilities": ["image-to-3d"],
+  "compute": ["cuda"],
+  "min_ram_gb": 24,
+  "recommended_ram_gb": 32,
+  "offload_min_vram_gb": 11,
+  "licence_class": "non-commercial",
+  "non_commercial": true,
+  "validation": {"status": "untested", "notes": "New in 2.7. Its compiled dependency NATTEN was replaced by an equivalent that was checked here against the original with the real weights; the whole tool needs a GPU. Run scripts/gpu_smoke_test.sh more3d to test it on your PC."},
+  "upstream": [
+    {"name": "Pixal3D (Tencent ARC)", "url": "https://github.com/TencentARC/Pixal3D", "version": "f7cf384", "license": "MIT"},
+    {"name": "Pixal3D weights", "url": "https://huggingface.co/TencentARC/Pixal3D", "version": "b0cb2e1", "license": "MIT"},
+    {"name": "NAF feature upsampler (valeo.ai)", "url": "https://github.com/valeoai/NAF", "version": "37f2dfc", "license": "Apache-2.0"},
+    {"name": "MoGe-2 (Microsoft)", "url": "https://github.com/microsoft/MoGe", "version": "7ff472d", "license": "MIT"},
+    {"name": "utils3d for MoGe", "url": "https://github.com/EasternJournalist/utils3d-moge", "version": "62f09d5", "license": "MIT"},
+    {"name": "BiRefNet", "url": "https://huggingface.co/ZhengPeng7/BiRefNet", "version": "", "license": "MIT"},
+    {"name": "nvdiffrast", "url": "https://github.com/NVlabs/nvdiffrast", "version": "253ac4f", "license": "NVIDIA Source Code License"}
+  ],
+  "license": "MIT (code and weights); Meta's DINOv3 License for the image encoder; nvdiffrast non-commercial",
+  "license_notes": "Textures are baked with nvdiffrast, as in TRELLIS.2: NVIDIA's Source Code License allows non-commercial use only; ask NVIDIA for a commercial licence. The DINOv3 image encoder is gated on Hugging Face and shared with TRELLIS.2.",
+  "platforms": ["linux"],
+  "requires_gpu": true,
+  "min_vram_gb": 11,
+  "recommended_vram_gb": 16,
+  "python": "3.10",
+  "approx_install_gb": 0.3,
+  "base": "trellis2",
+  "steps": [
+    {"type": "git", "title": "Pixal3D source (pinned)", "url": "https://github.com/TencentARC/Pixal3D.git", "rev": "f7cf38429b0bd264f1995f0f8743a88b1c728b94", "dest": "Pixal3D"},
+    {"type": "git", "title": "NAF source (pinned)", "url": "https://github.com/valeoai/NAF.git", "rev": "37f2dfc180f2de53d98bd601109c0da0dd6b0f43", "dest": "NAF"},
+    {"type": "git", "title": "MoGe source (pinned)", "url": "https://github.com/microsoft/MoGe.git", "rev": "7ff472ddecc2f05fa2efc5396337b3e0de5f7247", "dest": "MoGe"},
+    {"type": "git", "title": "utils3d for MoGe (pinned)", "url": "https://github.com/EasternJournalist/utils3d-moge.git", "rev": "62f09d58509485564e24d5d9f6aac9ee9ebc0c37", "dest": "utils3d-moge"},
+    {"type": "pip", "title": "Remaining packages", "no_deps": true, "packages": ["einops==0.8.2"]}
+  ],
+  "models": [
+    {"id": "pixal3d", "title": "Pixal3D weights", "repo": "TencentARC/Pixal3D", "revision": "b0cb2e1b794cab9aa0ac38a95d794a4d9337437f", "allow_patterns": ["pipeline.json", "ckpts/*"], "ignore_patterns": ["*_mv*"], "size_gb": 24.0, "license": "MIT"},
+    {"id": "pixal3d-mv", "title": "Pixal3D multi-view (2–4 pictures of one object)", "repo": "TencentARC/Pixal3D", "revision": "b0cb2e1b794cab9aa0ac38a95d794a4d9337437f", "allow_patterns": ["pipeline_mv.json", "ckpts/*_mv.json", "ckpts/*_mv.safetensors"], "required": false, "default": false, "size_gb": 22.0, "license": "MIT"},
+    {"id": "naf", "title": "NAF upsampler", "kind": "url", "url": "https://github.com/valeoai/NAF/releases/download/model/naf_release.pth", "filename": "naf_release.pth", "sha256": "c096c1ab2217a5c3ac136365f721685e2201379cb69d509cfb0261183847c98f", "size_gb": 0.01, "license": "Apache-2.0"},
+    {"id": "moge2", "title": "MoGe-2 (camera of the photo)", "repo": "Ruicheng/moge-2-vitl", "allow_patterns": ["model.pt"], "size_gb": 1.3, "license": "MIT"},
+    {"id": "dinov3-vitl16", "title": "DINOv3 ViT-L/16 image encoder (gated, shared with TRELLIS.2)", "repo": "facebook/dinov3-vitl16-pretrain-lvd1689m", "allow_patterns": ["*.json", "*.safetensors"], "size_gb": 1.2, "license": "DINOv3 License", "gated": true, "accept_url": "https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m"},
+    {"id": "birefnet", "title": "BiRefNet background remover (shared with TRELLIS.2)", "repo": "ZhengPeng7/BiRefNet", "allow_patterns": ["*.json", "*.py", "*.safetensors"], "size_gb": 0.9, "license": "MIT"}
+  ],
+  "verify": "import os, sys; s = os.environ['OPENLIFT_SRC']; sys.path[:0] = [s + '/Pixal3D', s + '/MoGe', s + '/utils3d-moge']; import torch, o_voxel, cumesh, flex_gemm; from pixal3d.pipelines import Pixal3DImageTo3DPipeline; from moge.model.v2 import MoGeModel; print('torch', torch.__version__, torch.cuda.is_available())",
+  "notes": ["Needs the TRELLIS.2 engine, which is installed first when it is missing."]
+}

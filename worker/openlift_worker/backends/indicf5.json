@@ -15,8 +15,21 @@
   "recommended_ram_gb": 16,
   "licence_class": "open-weight",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.3. Built against IndicF5 at commit 13f7c4d6 and tested here with a scripted stand-in of its API; the GPU smoke test (`voices` case) is the first real run."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "Kannada narration in a cloned voice",
+        "seconds": 35,
+        "pipelines": [
+          "text_to_speech"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

@@ -2,7 +2,7 @@
 // where each file came from (provenance), and Send to… another tool.
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, fileUrl, fmtDuration, fmtTime, Json, pickPaths, reveal } from "../api";
-import { go, openInViewer, refreshAssets, setState, toast, useStore } from "../store";
+import { go, openInViewer, refreshAssets, setState, toast, useStore, viewOf } from "../store";
 import { AssetThumb, Empty, fmtSize, KIND_ICON, LicenceBadge, SendToMenu, VIEWABLE } from "./common";
 import { FsBrowser } from "./FsBrowser";
 import { Icon } from "./Icon";
@@ -10,7 +10,7 @@ import { Icon } from "./Icon";
 const FILTERS: [string, string, string[]][] = [
   ["all", "All", []], ["image", "Images", ["image"]], ["video", "Videos", ["video"]],
   ["3d", "3D models", ["mesh", "pointcloud"]], ["splat", "Splats", ["splat", "splat4d"]], ["cad", "CAD", ["cad"]],
-  ["audio", "Audio", ["audio"]], ["code", "Code", ["code"]], ["other", "Other", ["file"]],
+  ["motion", "Motions", ["motion"]], ["audio", "Audio", ["audio"]], ["code", "Code", ["code"]], ["other", "Other", ["file"]],
 ];
 
 export function LibraryPage() {
@@ -76,7 +76,7 @@ export function LibraryPage() {
             <div class="tiles">
               {shown.map((a) => (
                 <div key={a.key} class={`tile ${sel === a.key ? "active" : ""}`} onClick={() => setSel(a.key)}
-                  onDblClick={() => VIEWABLE.test(a.path) && openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}>
+                  onDblClick={() => VIEWABLE.test(a.path) && openInViewer(viewOf(a))}>
                   <AssetThumb a={a} />
                   <button class={`star ${a.favourite ? "on" : ""}`} title={a.favourite ? "Remove from favourites" : "Add to favourites"}
                     onClick={(e) => { e.stopPropagation(); setMeta(a, { favourite: !a.favourite }); }}>
@@ -139,9 +139,9 @@ function Detail({ a, onClose }: { a: Json; onClose: () => void }) {
         </div>
         <div class="row">
           {VIEWABLE.test(a.path) && a.exists && (
-            <button class="btn small blue" onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}>
+            <button class="btn small blue" onClick={() => openInViewer(viewOf(a))}>
               <Icon name="eye" size={13} /> Open</button>)}
-          {a.exists && <SendToMenu path={a.path} kind={a.kind} label={a.label} up={a.up} />}
+          {a.exists && <SendToMenu path={a.path} kind={a.kind} label={a.label} up={a.up} more={a} />}
           <button class="btn small ghost" title="Show in folder" onClick={() => reveal(a.path)}><Icon name="folder" size={13} /></button>
           {a.source?.type === "added" && <button class="btn small ghost danger" title="Remove from the Library" onClick={remove}><Icon name="trash" size={13} /></button>}
         </div>

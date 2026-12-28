@@ -46,7 +46,7 @@ def main() -> None:
     def callback(step, total):
         _ol.progress(0.15 + 0.75 * step / max(total, 1), f"Sampling {step}/{total}")
 
-    image = spec.input_list("image")[0]
+    image = spec.picture()
     _ol.progress(0.12, "Removing background and encoding image")
     gaussian, prepared = pipe.run(str(image), seed=int(p.get("seed", 42)), steps=steps,
                                   guidance_scale=float(p.get("guidance_scale", 3.0)),

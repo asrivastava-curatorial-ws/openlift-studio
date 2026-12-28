@@ -83,7 +83,7 @@ def main() -> None:
     pipeline.cuda()
     _ol.log(f"models loaded in {time.monotonic() - t0:.0f}s (low_vram={pipeline.low_vram})")
 
-    image_path = spec.input_list("image")[0]
+    image_path = spec.picture()
     image = Image.open(image_path)
     if choice == "none" and image.mode != "RGBA":
         _ol.warn("‘None’ needs a PNG with transparency; this image has none, so the background is removed anyway.")

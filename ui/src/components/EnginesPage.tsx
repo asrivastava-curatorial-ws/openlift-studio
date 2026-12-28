@@ -6,7 +6,7 @@ import { FsBrowser } from "./FsBrowser";
 import { Icon } from "./Icon";
 import { Progress } from "./JobsPage";
 
-const CATEGORY: Record<string, string> = { "3d": "3D generation", reconstruction: "Capture & reconstruction", video: "Video",
+const CATEGORY: Record<string, string> = { "3d": "3D generation", reconstruction: "Capture & reconstruction", image: "Images and video", video: "Video",
   cad: "CAD", character: "Characters", graphics: "Graphics", audio: "Audio", language: "Language models", export: "Export & formats", core: "Core" };
 const FILTERS: [string, string][] = [["all", "All"], ["installed", "Installed"], ["available", "Available"], ["unfit", "Not for this PC"]];
 const isInstalled = (b: Json) => ["installed", "ready", "outdated", "partial"].includes(b.status.state);
@@ -25,6 +25,7 @@ export function EnginesPage() {
   const keep = (b: Json) => filter === "all" || (filter === "installed" ? isInstalled(b)
     : filter === "available" ? !isInstalled(b) && b.compat?.level !== "err" : b.compat?.level === "err");
   const shown = backends.filter(keep);
+  const gated = backends.filter((b) => b.models?.some((m: Json) => m.gated && m.required)).map((b) => b.title);
   const cats = Object.keys(CATEGORY).filter((c) => shown.some((b) => b.category === c));
   const installedGb = backends.filter((b) => b.status.state === "installed").reduce((a, b) => a + (b.approx_install_gb || 0) + (b.download_gb || 0), 0);
   return (
@@ -47,8 +48,9 @@ export function EnginesPage() {
         <HardwareCard />
         {!settings?.hf_token_set && (
           <div class="callout" style={{ marginBottom: 14 }}>
-            TRELLIS.2 needs one gated model (DINOv3). Accept its licence on Hugging Face and add a free access token in{" "}
+            {gated.length} engines need a gated model: accept its licence on Hugging Face and add a free access token in{" "}
             <a href="#" onClick={(e) => { e.preventDefault(); go("settings"); }}>Settings</a>. Everything else downloads without an account.
+            <div class="muted small" style={{ marginTop: 4 }}>{gated.join(" · ")}</div>
           </div>
         )}
         {cats.length === 0 && <div class="muted" style={{ marginTop: 16 }}>No engines in this view.</div>}
@@ -70,6 +72,7 @@ function activeInstall(jobs: Record<string, Json>, id: string): Json | undefined
 }
 
 function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
+  const backends = useStore((s) => s.backends);
   const [open, setOpen] = useState(false);
   const [sourceOf, setSourceOf] = useState<Json | null>(null);
   const st = b.status.state as string;
@@ -104,6 +107,7 @@ function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
             <span>· {b.requires_gpu || (b.compute || []).includes("cuda") ? `${b.min_vram_gb ? `${b.min_vram_gb} GB VRAM min` : "GPU"}${b.recommended_vram_gb ? `, ${b.recommended_vram_gb} GB recommended` : ""}` : "CPU"}
               {(b.compute || []).includes("cpu") && (b.compute || []).includes("cuda") ? " (or CPU)" : ""}</span>
             {b.min_ram_gb ? <span>· {b.min_ram_gb} GB RAM</span> : null}
+            {b.base && <span title="It is installed first when it is missing">· built on {backends.find((x) => x.id === b.base)?.title || b.base}</span>}
           </div>
         </div>
         <div class="row right" style={{ flexWrap: "nowrap" }} onClick={(e) => e.stopPropagation()}>
@@ -150,6 +154,7 @@ function BackendCard({ b, jobs }: { b: Json; jobs: Record<string, Json> }) {
                   <tr key={m.id}>
                     <td>{m.title} {m.gated && <span class="badge warn">gated</span>} {!m.required && <span class="badge">optional</span>}
                       {m.source?.custom && <span class="badge info" title={`${m.source.repo} @ ${m.source.revision}${m.source.endpoint ? ` from ${m.source.endpoint}` : ""}`}>custom source</span>}
+                      {m.status.state === "ready" && m.status.shared && <span class="badge" title="One copy on the disk serves both engines">shared with {m.status.shared}</span>}
                       {m.status.state === "ready" && m.source?.imported_from && <span class="badge" title={m.source.imported_from}>from a folder</span>}
                       {m.description && <div class="muted small">{m.description}</div>}
                       {m.gated && m.status.state !== "ready" && (

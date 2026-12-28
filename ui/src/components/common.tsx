@@ -5,9 +5,11 @@ import { openInViewer, useAsInput, useStore } from "../store";
 import { Icon } from "./Icon";
 
 export const WORKSPACES: { id: string; label: string; icon: string; blurb: string }[] = [
-  { id: "3d", label: "3D Studio", icon: "shapes", blurb: "3D models and splats from a single picture, and game-ready assets." },
+  { id: "3d", label: "3D Studio", icon: "shapes", blurb: "3D models and splats from one or a few pictures, and game-ready assets." },
   { id: "reconstruction", label: "Capture & Reconstruct", icon: "camera", blurb: "Photos or video of real places and objects into 3D and 4D scenes." },
-  { id: "video", label: "Video", icon: "film", blurb: "2D video and photos into stereo 3D for VR headsets and 3D screens." },
+  { id: "image", label: "Image Studio", icon: "image", blurb: "Pictures from words, changes by instruction or brush, clean cut-outs and large prints — all on this PC." },
+  { id: "video", label: "Video", icon: "film", blurb: "Clips from words or pictures, subjects cut out of footage, sharper video, and stereo 3D for VR headsets." },
+  { id: "animation", label: "Animation", icon: "run", blurb: "Stories into narrated films, animated 3D models from video or words, and body movement onto your characters." },
   { id: "cad", label: "CAD Studio", icon: "ruler", blurb: "Design parts from a description, turn meshes into STEP, rebuild scans as editable CAD." },
   { id: "character", label: "Characters", icon: "bone", blurb: "Skeletons and skin weights so characters can be animated." },
   { id: "exhibit", label: "Exhibits & Archive", icon: "monitor", blurb: "Optimise scans, finish splats, package touch-screen and Quest exhibits, and archive results with a digitisation report." },
@@ -23,6 +25,7 @@ export const EXT: Record<string, string[]> = {
   audio: [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus"],
   cad: [".step", ".stp", ".iges", ".igs", ".brep", ".brp"],
   subtitles: [".lrc", ".srt", ".vtt"],
+  motion: [".bvh"],
 };
 
 /** The same file classes the worker uses for tool inputs (pipelines.classify). */
@@ -34,12 +37,16 @@ export function inputKind(path: string): string {
 
 export const KIND_ICON: Record<string, string> = {
   splat: "sparkles", splat4d: "film", mesh: "cube", cad: "ruler", code: "code", video: "play", image: "eye",
-  folder: "folder", pointcloud: "sparkles", file: "file", audio: "music", subtitles: "text",
+  folder: "folder", pointcloud: "sparkles", file: "file", audio: "music", subtitles: "text", motion: "run", storyboard: "film",
 };
 
 /** Tools that can take this file as an input: [{pipeline, input, title, task, icon}]. Artifacts whose
  *  kind is known to be a splat / CAD file / code are not offered to mesh tools even if the extension fits. */
 export function sendTargets(path: string, kind: string | undefined, pipelines: Json[]) {
+  if (kind === "storyboard") {          // a film's folder goes back into the film tool, to be changed and filmed
+    const p = pipelines.find((x) => x.id === "story_film");
+    return p ? [{ pipeline: p.id, input: p.inputs[0], title: p.title, task: "Go on with this storyboard", icon: p.icon }] : [];
+  }
   if (kind && ["splat4d", "code", "folder"].includes(kind)) return [];
   // the worker sniffs .ply files (mesh or Gaussian splat); here the artifact's kind says which
   let k = kind === "splat" ? "splat" : kind === "cad" ? "cad" : kind === "audio" ? "audio" : inputKind(path);
@@ -58,10 +65,10 @@ export function sendTo(target: Json, path: string) {
   useAsInput(target.pipeline, { [target.input.id]: target.input.multiple ? [path] : path });
 }
 
-export const VIEWABLE = /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|step|stp|iges|igs|brep|brp|usdz|usd|usda|usdc|blend|abc|splat|spz|ksplat|sog|mp4|webm|mov|m4v|mkv|png|jpg|jpeg|webp|gif|bmp|svg|py|json|txt|lrc|srt|vtt|wav|flac|mp3|ogg|m4a|opus)$/i;
+export const VIEWABLE = /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|bvh|step|stp|iges|igs|brep|brp|usdz|usd|usda|usdc|blend|abc|splat|spz|ksplat|sog|mp4|webm|mov|m4v|mkv|png|jpg|jpeg|webp|gif|bmp|svg|py|json|txt|lrc|srt|vtt|wav|flac|mp3|ogg|m4a|opus)$/i;
 
 /** "Send to…" button with a menu of tools that accept the file, plus Open in Viewer. */
-export function SendToMenu({ path, kind, label, up, small = true }: { path: string; kind?: string; label?: string; up?: string; small?: boolean }) {
+export function SendToMenu({ path, kind, label, up, more, small = true }: { path: string; kind?: string; label?: string; up?: string; more?: Json; small?: boolean }) {
   const pipelines = useStore((s) => s.pipelines);
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -85,7 +92,7 @@ export function SendToMenu({ path, kind, label, up, small = true }: { path: stri
             </div>
           ))}
           {VIEWABLE.test(path) && (
-            <div class="menu-item" onClick={() => { setOpen(false); openInViewer({ path, kind: kind || "file", label, up }); }}>
+            <div class="menu-item" onClick={() => { setOpen(false); openInViewer({ path, kind: kind || "file", label, up, inside: more?.inside, before: more?.before }); }}>
               <Icon name="eye" size={14} /><div>Open in the Viewer</div>
             </div>
           )}
@@ -122,6 +129,10 @@ export function testedLine(v?: Json | null, pipeline?: string): string {
   const run = runs[0];
   return `Tested on ${gpu} · ${run.seconds < 90 ? `${Math.round(run.seconds)} s` : `${Math.round(run.seconds / 60)} min`} (${run.what})`;
 }
+
+/** The record of the engine that was run for this tool, whichever of its engines that is. */
+export const testedWith = (p: Json): Json | undefined => (p.engines || []).map((e: Json) => e.validation)
+  .find((v: Json) => (v?.runs || []).some((r: Json) => r.pipelines?.includes(p.id))) || p.engines?.[0]?.validation;
 
 export const fmtSize = (n?: number | null) => {
   if (n == null) return "";

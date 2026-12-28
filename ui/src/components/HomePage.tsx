@@ -2,7 +2,7 @@
 // a summary of this PC.
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { Json } from "../api";
-import { go, openInViewer, openTool, openWorkspace, refreshAssets, useStore } from "../store";
+import { go, openInViewer, openTool, openWorkspace, refreshAssets, useStore, viewOf } from "../store";
 import { AssetThumb, CompatBadge, WORKSPACES } from "./common";
 import { Icon } from "./Icon";
 
@@ -13,6 +13,26 @@ export const TEMPLATES: { id: string; title: string; text: string; pipeline: str
     pipeline: "photos_to_splat", params: { quality: "standard" }, icon: "camera" },
   { id: "vr-video", title: "Exhibit film → VR stereo", text: "Any 2D film becomes full side-by-side 3D for headsets and 3D projectors.",
     pipeline: "stereo", params: {}, icon: "glasses" },
+  { id: "words-picture", title: "Words → picture", text: "Photographs, museum illustrations, posters, blueprints. A few versions in seconds, on this PC.",
+    pipeline: "text_to_image", params: {}, icon: "image" },
+  { id: "tourists", title: "Take the tourists out of a photo", text: "Paint over people, wires or bins, or name them; the background is continued.",
+    pipeline: "fill_image", params: { action: "remove" }, icon: "eraser" },
+  { id: "catalogue", title: "Artefact photos → catalogue cut-outs", text: "Transparent or white background, centred on a square, many at once.",
+    pipeline: "cutout_image", params: { background: "white", square: true, shadow: true }, icon: "scissors" },
+  { id: "old-photo", title: "Small or old picture → large print", text: "2 to 4 times larger with clean edges, for posters and 4K screens.",
+    pipeline: "upscale_image", params: { factor: 4 }, icon: "zoom" },
+  { id: "alive", title: "Painting or diagram → moving clip", text: "A still picture comes to life for a few seconds, for a screen next to the original.",
+    pipeline: "text_to_video", params: {}, icon: "film" },
+  { id: "story", title: "Story → narrated animated film", text: "Storyboard first; then the shots, narration in 20 Indian languages, music, titles and subtitles.",
+    pipeline: "story_film", params: { make: "storyboard" }, icon: "film" },
+  { id: "place", title: "Describe a place, stand in it", text: "A 360° place with real depth for Quest and projection: a workshop, a cave, a lost city.",
+    pipeline: "picture_to_scene", params: { view: "360" }, icon: "glasses" },
+  { id: "words-3d", title: "Words → 3D model", text: "Describe a prop or a figure; it is drawn, then turned into a model for print, games or exhibits.",
+    pipeline: "text_to_3d", params: {}, icon: "cube" },
+  { id: "parts", title: "Machine photo → exploded view", text: "One picture becomes a model in separate parts, with an exploded copy for explainers and puzzles.",
+    pipeline: "image_to_parts", params: {}, icon: "layers" },
+  { id: "walk", title: "Make a character move", text: "Film yourself with any camera; the movement is put on your rigged character.",
+    pipeline: "video_to_motion", params: {}, icon: "run" },
   { id: "part-text", title: "Part from a description → STEP", text: "Type the dimensions; a local AI writes editable CAD and checks it builds.",
     pipeline: "text_to_cad", params: {}, icon: "text" },
   { id: "part-scan", title: "Scanned part → editable CAD", text: "A mesh or photo of a simple part becomes CadQuery code plus STEP.",
@@ -41,6 +61,9 @@ export const TEMPLATES: { id: string; title: string; text: string; pipeline: str
     pipeline: "sound_effects", params: {}, icon: "sparkles" },
 ];
 
+/** Shown before "All templates"; a search looks through every one. */
+const FIRST = ["kiosk-object", "words-picture", "catalogue", "tourists", "room-scan", "place", "story", "audio-guide", "exhibit"];
+
 const hello = () => {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
@@ -51,11 +74,13 @@ export function HomePage() {
   const assets = useStore((s) => s.assets);
   const loaded = useStore((s) => s.assetsLoaded);
   const [q, setQ] = useState("");
+  const [allTpl, setAllTpl] = useState(false);
   useEffect(() => { refreshAssets().catch(() => {}); }, []);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
   const match = (text: string) => words.every((w) => text.toLowerCase().includes(w));
   const tools = pipelines.filter((p) => !words.length || match(`${p.task} ${p.title} ${p.description} ${(p.keywords || []).join(" ")} ${p.group}`));
   const templates = TEMPLATES.filter((t) => pipelines.some((p) => p.id === t.pipeline) && (!words.length || match(`${t.title} ${t.text}`)));
+  const shownTpl = allTpl || words.length ? templates : FIRST.map((id) => templates.find((t) => t.id === id)).filter(Boolean) as typeof templates;
   const recent = assets.filter((a) => a.exists && a.source?.type === "job").slice(0, 8);
   const go1 = () => { if (templates[0] && !tools.length) startTemplate(templates[0], pipelines); else if (tools[0]) openTool(tools[0].id); };
   return (
@@ -66,7 +91,7 @@ export function HomePage() {
           <h1>What do you want to make?</h1>
           <div class="hero-search">
             <Icon name="search" size={18} />
-            <input type="text" value={q} autoFocus placeholder="Search tools: e.g. “3D from a photo”, “STEP”, “VR video”…"
+            <input type="text" value={q} autoFocus placeholder="Search tools: e.g. “3D from a photo”, “remove background”, “STEP”, “VR video”…"
               onInput={(e) => setQ((e.target as HTMLInputElement).value)}
               onKeyDown={(e) => { if (e.key === "Enter") go1(); }} />
             <span class="kbd">Ctrl K</span>
@@ -75,9 +100,11 @@ export function HomePage() {
 
         {templates.length > 0 && (
           <>
-            <div class="section-title"><Icon name="wand" size={14} /> Start from a template</div>
+            <div class="section-title"><Icon name="wand" size={14} /> Start from a template
+              {!words.length && <a href="#" class="right" onClick={(e) => { e.preventDefault(); setAllTpl(!allTpl); }}>
+                {allTpl ? "Fewer" : `All ${templates.length} templates`}</a>}</div>
             <div class="tpl-grid">
-              {templates.map((t) => (
+              {shownTpl.map((t) => (
                 <div key={t.id} class="tpl card" onClick={() => startTemplate(t, pipelines)}>
                   <div class="tpl-icon"><Icon name={t.icon} size={18} /></div>
                   <div><h3>{t.title}</h3><p class="muted small">{t.text}</p></div>
@@ -108,7 +135,7 @@ export function HomePage() {
         {recent.length === 0 ? <div class="muted small">{loaded ? "Results appear here after your first job." : "…"}</div> : (
           <div class="tiles compact">
             {recent.map((a) => (
-              <div key={a.key} class="tile" title={a.path} onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}>
+              <div key={a.key} class="tile" title={a.path} onClick={() => openInViewer(viewOf(a))}>
                 <AssetThumb a={a} />
                 <div class="tile-text"><div class="ellipsis">{a.label}</div><div class="muted small ellipsis">{a.source?.job_title}</div></div>
               </div>

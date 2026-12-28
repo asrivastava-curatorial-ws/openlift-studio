@@ -337,7 +337,7 @@ def narration(spec: _ol.Spec, eng) -> None:
     if not eng.supports(lang):
         _ol.fail(f"This engine does not speak {lang}.")
     text = str(p.get("prompt") or "").strip()
-    name = re.sub(r"[^\w.-]+", "-", str(p.get("name") or "narration")).strip("-.") or "narration"
+    name = _ol.file_name(p.get("name"), "narration", space="-")
     tag = "en" if lang == "en-gb" else lang
     fmt = p.get("format", "wav")
     out = spec.out_dir("speech")
@@ -431,11 +431,59 @@ def exhibit(spec: _ol.Spec, eng) -> None:
     _ol.metric("narration", f"{len(jobs)} spoken text(s)")
 
 
+def film(spec: _ol.Spec) -> None:
+    """The narration of every shot of a storyboard (film/voice/shot-01.wav), and each shot made long enough for it."""
+    import _film
+    p = spec.params
+    story = _film.load(spec)
+    lang = story["language"] or p.get("language", "en")
+    todo = [s for s in story["shots"] if s["narration"]]
+    eng, made = None, 0
+    for i, shot in enumerate(todo):
+        f = _film.shot_file(spec, "voice", shot, ".wav")
+        done = shot_said(f)
+        if done == {"text": shot["narration"], "language": lang}:
+            continue                                       # continued from an earlier storyboard, unchanged
+        if eng is None:
+            _ol.progress(0.02, "Loading the voice model")
+            eng = engine_for(spec)
+            if not eng.supports(lang):
+                _ol.fail(f"This engine does not speak {LANG_NAMES.get(lang, lang)}.")
+        _ol.progress(0.1 + 0.85 * i / len(todo), f"Shot {shot['id']}: {shot['narration'][:60]}")
+        audio, sr, cues = speak(eng, shot["narration"], lang, {**p, "language": lang})
+        audio, _ = _audio.normalise(audio, sr, -18.0, -2.0)
+        _audio.save(f, audio, sr)
+        f.with_suffix(".json").write_text(json.dumps({"text": shot["narration"], "language": lang, "seconds": round(len(audio) / sr, 3),
+                                                      "cues": cues, "voice": provenance(eng)}, ensure_ascii=False, indent=1), "utf-8")
+        made += 1
+    for shot in story["shots"]:
+        side = _film.shot_file(spec, "voice", shot, ".json")
+        if shot["narration"] and side.exists():
+            need = json.loads(side.read_text("utf-8"))["seconds"] + 0.7
+            shot["seconds"] = round(max(3.0, min(15.0, need if need > shot["seconds"] or shot["seconds"] - need > 1.5 else shot["seconds"])), 2)
+    _film.save(spec, story)
+    _ol.metric("narration", f"{len(todo)} shot(s), {made} spoken now")
+    _ol.metric("film_length", f"{sum(s['seconds'] for s in story['shots']):.0f} s")
+
+
+def shot_said(f: Path) -> dict | None:
+    try:
+        d = json.loads(f.with_suffix(".json").read_text("utf-8"))
+        return {"text": d["text"], "language": d["language"]} if f.exists() else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def main() -> None:
     spec = _ol.load_spec()
+    task = spec.params.get("task", "narration")
+    if task == "film":
+        film(spec)
+        _ol.progress(1.0, "Spoken")
+        return
     _ol.progress(0.02, "Loading the voice model")
     eng = engine_for(spec)
-    if spec.params.get("task", "narration") == "exhibit":
+    if task == "exhibit":
         exhibit(spec, eng)
     else:
         narration(spec, eng)

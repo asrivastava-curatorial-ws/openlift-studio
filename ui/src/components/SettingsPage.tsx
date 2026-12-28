@@ -269,7 +269,7 @@ export function SettingsPage() {
               <button class="btn small" disabled={!settings.hf_token_set || busy} onClick={() => save({ hf_token: "" }, "Token removed")}>Remove</button>
             </div>
             <div class="help">
-              Only needed for gated weights (TRELLIS.2 uses Meta's DINOv3). Create a free <i>read</i> token at{" "}
+              Only needed for gated weights (marked "gated" in Engines, for example Meta's DINOv3 for TRELLIS.2). Create a free <i>read</i> token at{" "}
               <a href="#" onClick={(e) => { e.preventDefault(); openExternal("https://huggingface.co/settings/tokens"); }}>huggingface.co/settings/tokens</a>.
               It is stored only on this computer, readable by your user account alone, and never sent anywhere except Hugging Face.
             </div>

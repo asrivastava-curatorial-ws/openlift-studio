@@ -13,9 +13,30 @@
   "min_ram_gb": 16,
   "recommended_ram_gb": 32,
   "licence_class": "non-commercial",
+  "non_commercial": true,
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.2. Built against MMAudio's code (pinned commit) and tested here with a scripted stand-in; the GPU smoke test (`sfx` case) is the first real run."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-21",
+    "runs": [
+      {
+        "what": "Sound effect from text, 2 versions",
+        "seconds": 32,
+        "pipelines": [
+          "sound_effects"
+        ]
+      },
+      {
+        "what": "Soundtrack for a 22 s clip",
+        "seconds": 60,
+        "pipelines": [
+          "sound_effects"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

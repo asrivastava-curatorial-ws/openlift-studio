@@ -55,6 +55,23 @@ def test_settings_hide_token(client):
     assert oct(secrets.stat().st_mode & 0o777) == "0o600"
 
 
+def test_the_improver_stays_off_until_ticked_and_is_then_remembered(client):
+    def ticked():
+        return {p["id"] for p in client.get("/api/pipelines", headers=h()).json()
+                for x in p["params"] if x["id"] == "enhance" and x["default"]}
+    assert ticked() == set()
+    assert client.put("/api/settings", headers=h(), json={"improve": ["text_to_song"]}).json()["improve"] == ["text_to_song"]
+    assert ticked() == {"text_to_song"}
+    client.put("/api/settings", headers=h(), json={"improve": []})
+    assert ticked() == set()
+
+
+def test_each_engine_is_listed_once_per_tool(client):
+    for p in client.get("/api/pipelines", headers=h()).json():
+        ids = [e["id"] for e in p["engines"]]
+        assert len(ids) == len(set(ids)), p["id"]
+
+
 def test_job_with_missing_backend_is_rejected_with_reason(client, tmp_path):
     img = tmp_path / "x.png"
     img.write_bytes(b"\x89PNG\r\n\x1a\n")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -105,3 +106,15 @@ def test_cad_export_in_generators_uses_its_own_step_budget():
     # the stand-alone tool keeps its own visible parameter
     mc = next(x for x in (P.CATALOG.values() if isinstance(P.CATALOG, dict) else P.CATALOG) if x.id == "mesh_to_cad")
     assert "cad_faces" not in [x.id for x in mc.params] and "faces" in [x.id for x in mc.params]
+
+
+def test_importing_the_helpers_changes_no_environment_variable():
+    """The worker sets offline mode for its jobs; a helper that sets it when imported also switched it on for
+    everything else in the same process (seen in 2.7's own tests: later downloads were refused)."""
+    helpers = sorted(p.stem for p in ADAPTERS.glob("_*.py"))
+    code = ("import os, sys, importlib\nsys.path.insert(0, sys.argv[1])\nbefore = dict(os.environ)\n"
+            "for name in sys.argv[2:]:\n"
+            "    try:\n        importlib.import_module(name)\n    except ImportError:\n        pass\n"
+            "print(sorted(k for k in set(before) | set(os.environ) if before.get(k) != os.environ.get(k)))")
+    out = subprocess.run([sys.executable, "-B", "-c", code, str(ADAPTERS), *helpers], capture_output=True, text=True, timeout=120)
+    assert out.stdout.strip().splitlines()[-1] == "[]", out.stdout + out.stderr[-500:]

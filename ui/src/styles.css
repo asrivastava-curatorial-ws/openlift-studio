@@ -289,6 +289,8 @@ details summary { cursor: pointer; color: var(--muted); margin: 6px 0 12px; }
 .previews img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 4px; background: var(--bg-inset); }
 .previews.single { grid-template-columns: 1fr; }
 .previews.single img { aspect-ratio: auto; max-height: 220px; object-fit: contain; }
+.previews figure { margin: 0; display: grid; gap: 2px; }
+.previews figcaption { font-size: 11px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .previews .more { display: grid; place-items: center; background: var(--bg-3); border-radius: 4px; color: var(--muted); }
 .preview-video { width: 100%; max-height: 200px; border-radius: 4px; background: #000; }
 .drop-hint { display: flex; flex-direction: column; align-items: center; gap: 8px; border: 1px dashed var(--border); border-radius: var(--radius); padding: 12px; color: var(--muted); font-size: 11.5px; text-align: center; }
@@ -397,3 +399,42 @@ textarea { font: inherit; }
 .voice-card { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); }
 .voice-card audio { width: 100%; height: 32px; }
 .voice-card .btn { align-self: flex-start; }
+
+/* pictures and clips of a job */
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 8px 0 12px; }
+.gallery.one { grid-template-columns: minmax(0, 560px); }
+.gallery figure { margin: 0; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-inset); cursor: pointer; display: flex; flex-direction: column; }
+.gallery figure:hover { border-color: var(--accent); }
+.gallery img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; display: block; }
+.gallery.one img { aspect-ratio: auto; max-height: 460px; }
+.gallery figcaption { padding: 5px 9px; color: var(--muted); background: var(--bg-2); }
+.gallery .checker img { background: repeating-conic-gradient(#d0d7de 0 25%, #f6f8fa 0 50%) 0 0 / 16px 16px; }
+.gal-video { margin: 8px 0 12px; }
+.gal-video video { width: 100%; max-height: 480px; background: #000; border-radius: var(--radius); display: block; }
+
+/* the prompt improver */
+.improve { display: flex; flex-direction: column; gap: 6px; margin: -6px 0 14px; }
+.improve .ellipsis { max-width: 180px; }
+
+/* paint over a part */
+.painter { width: min(1180px, 94vw); height: 90vh; max-height: 90vh; }
+.painter .card-head { flex-wrap: wrap; }
+.painter input[type=range] { width: 120px; }
+.painter-area { flex: 1; min-height: 0; display: grid; place-items: center; background: var(--bg-inset); overflow: hidden; }
+.painter-stage { position: relative; cursor: none; touch-action: none; }
+.painter-stage img, .painter-stage canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; }
+.painter-stage canvas { opacity: .55; }
+.painter-stage .ring { position: absolute; display: none; border: 1.5px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.6); border-radius: 50%; pointer-events: none; }
+.card-foot { padding: 10px 16px; border-top: 1px solid var(--border-muted); }
+
+/* before and after */
+.image-view { display: grid; place-items: center; }
+.img-stage { position: relative; max-width: 100%; max-height: 100%; touch-action: none; }
+.img-stage img { width: 100%; height: 100%; object-fit: contain; display: block; user-select: none; }
+.img-stage.cmp { cursor: ew-resize; }
+.img-stage .before { position: absolute; inset: 0; object-fit: fill; }
+.img-stage .split { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.4); transform: translateX(-1px); pointer-events: none; }
+.img-stage .split span { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #fff; color: #0d1117; border-radius: 12px; padding: 2px 7px; font-size: 12px; white-space: nowrap; }
+.img-stage .tag { position: absolute; top: 10px; padding: 2px 8px; border-radius: 10px; font-size: 11px; background: rgba(1,4,9,.7); color: #e6edf3; pointer-events: none; }
+.img-stage .tag.l { left: 10px; } .img-stage .tag.r { right: 10px; }
+.img-info { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 10px; align-items: center; padding: 6px 10px; }

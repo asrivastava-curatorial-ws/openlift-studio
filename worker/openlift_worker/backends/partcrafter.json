@@ -1,0 +1,106 @@
+{
+  "id": "partcrafter",
+  "title": "Image → model in parts (PartCrafter)",
+  "summary": "One picture becomes a model made of 2 to 16 separate, complete parts: for exploded views, assembly puzzles, multi-colour printing and animation. Uses TripoSG's packages, so it installs in a minute.",
+  "category": "3d",
+  "capabilities": [
+    "image-to-3d",
+    "part-segmentation"
+  ],
+  "compute": [
+    "cuda"
+  ],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.7. Its own code was run here on a CPU with a tiny stand-in model; the real one needs a GPU. Run scripts/gpu_smoke_test.sh more3d to test it on your PC."
+  },
+  "upstream": [
+    {
+      "name": "PartCrafter (Peking University, ByteDance)",
+      "url": "https://github.com/wgsxm/PartCrafter",
+      "version": "3d773bf",
+      "license": "MIT"
+    },
+    {
+      "name": "PartCrafter weights",
+      "url": "https://huggingface.co/wgsxm/PartCrafter",
+      "version": "",
+      "license": "MIT"
+    },
+    {
+      "name": "BiRefNet",
+      "url": "https://github.com/ZhengPeng7/BiRefNet",
+      "version": "0dcc783",
+      "license": "MIT"
+    }
+  ],
+  "license": "MIT",
+  "license_notes": "",
+  "platforms": [
+    "linux"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 8,
+  "recommended_vram_gb": 12,
+  "python": "3.10",
+  "approx_install_gb": 0.2,
+  "base": "triposg",
+  "steps": [
+    {
+      "type": "git",
+      "title": "PartCrafter source (pinned)",
+      "url": "https://github.com/wgsxm/PartCrafter.git",
+      "rev": "3d773bf02fad51c7ab31a5615573fec93b287b30",
+      "dest": "PartCrafter"
+    },
+    {
+      "type": "git",
+      "title": "BiRefNet source (pinned)",
+      "url": "https://github.com/ZhengPeng7/BiRefNet.git",
+      "rev": "0dcc78392cd6f4b4f67d0d144a8459e1e2060223",
+      "dest": "BiRefNet"
+    },
+    {
+      "type": "pip",
+      "title": "Remaining packages",
+      "no_deps": true,
+      "packages": [
+        "timm==1.0.32",
+        "kornia==0.8.2",
+        "kornia-rs==0.2.0"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "partcrafter",
+      "title": "PartCrafter weights",
+      "repo": "wgsxm/PartCrafter",
+      "allow_patterns": [
+        "model_index.json",
+        "*/*.json",
+        "*/*.safetensors"
+      ],
+      "size_gb": 3.5,
+      "license": "MIT"
+    },
+    {
+      "id": "birefnet-general",
+      "title": "BiRefNet: cuts objects out",
+      "kind": "url",
+      "url": "https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-epoch_244.pth",
+      "filename": "BiRefNet-general-epoch_244.pth",
+      "sha256": "11341a6a1c12646627e8d28da025bfec8aad027929d377cbe8fd4759636cc77c",
+      "size_gb": 0.89,
+      "license": "MIT",
+      "description": "Not needed for pictures that already have a transparent background. Shared with the Image and video studio."
+    }
+  ],
+  "verify": "import os, sys, types; s = os.environ['OPENLIFT_SRC']; sys.path.insert(0, s + '/PartCrafter'); m = types.ModuleType('torch_cluster'); m.fps = None; sys.modules['torch_cluster'] = m; import torch, timm, kornia; from src.pipelines.pipeline_partcrafter import PartCrafterPipeline; print('torch', torch.__version__, torch.cuda.is_available())",
+  "notes": [
+    "Needs the TripoSG engine, which is installed first when it is missing."
+  ]
+}

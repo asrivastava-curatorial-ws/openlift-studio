@@ -16,8 +16,35 @@
   "recommended_ram_gb": 16,
   "licence_class": "foss",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.2. Built against faster-whisper 1.2.1 and tested here with a scripted stand-in; the GPU smoke test (`subtitles` case) is the first real run."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "Subtitles, burned into the video (turbo)",
+        "seconds": 11,
+        "pipelines": [
+          "transcribe"
+        ]
+      },
+      {
+        "what": "Translation into English (large-v3)",
+        "seconds": 5,
+        "pipelines": [
+          "transcribe"
+        ]
+      },
+      {
+        "what": "Voice from a narration",
+        "seconds": 4,
+        "pipelines": [
+          "clone_voice"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

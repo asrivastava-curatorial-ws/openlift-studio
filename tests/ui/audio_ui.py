@@ -230,6 +230,10 @@ def run() -> int:
         page.locator(".tile", has_text="Narration intro.kn").first.dblclick()
         page.locator(".audio-view canvas.wave[data-state=ready]").wait_for(timeout=20_000)
         lines = page.locator(".audio-view .lyric-line")
+        try:
+            lines.nth(1).wait_for(timeout=10_000)   # they load on their own, after the sound
+        except Exception:
+            pass
         check("narration captions (.vtt) show as lines, in Kannada", lines.count() == 2 and "ಸ್ವಾಗತ" in lines.nth(0).inner_text(),
               str(lines.count()))
         page.screenshot(path=str(SHOTS / "au-04-narration.png"))

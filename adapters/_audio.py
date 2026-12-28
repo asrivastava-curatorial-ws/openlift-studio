@@ -286,9 +286,24 @@ def fmt_lufs(v: float) -> str:
 
 
 def env_path() -> None:
-    """Some decoders look for ffmpeg on PATH: put the bundled one there."""
+    """Some tools call ``ffmpeg`` by that name: put the bundled one on PATH under it (its own file name has a version)."""
     try:
         exe = Path(ffmpeg())
-        os.environ["PATH"] = str(exe.parent) + os.pathsep + os.environ.get("PATH", "")
     except SystemExit:
-        pass
+        return
+    folder = exe.parent
+    if exe.stem != "ffmpeg":
+        folder = Path(tempfile.gettempdir()) / f"openlift-ffmpeg-{os.getpid()}"
+        link = folder / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            if not link.exists():
+                try:
+                    link.symlink_to(exe)
+                except OSError:                     # Windows without developer mode
+                    shutil.copy2(exe, link)
+            import atexit
+            atexit.register(shutil.rmtree, folder, ignore_errors=True)
+        except OSError:
+            folder = exe.parent
+    os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")

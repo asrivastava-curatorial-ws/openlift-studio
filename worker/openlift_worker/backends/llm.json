@@ -1,22 +1,78 @@
 {
   "id": "llm",
   "title": "Local language model (llama.cpp)",
-  "summary": "Runs open language models on this PC with llama.cpp: on an NVIDIA GPU, or on the CPU when there is none. Text → CAD uses it to write CadQuery programs; storyboards and prompt help follow in later releases.",
+  "summary": "Runs open language models on this PC with llama.cpp: on an NVIDIA GPU, or on the CPU when there is none. It writes CAD programs, SVG drawings, songs, storyboards and better prompts for the other tools.",
   "category": "language",
-  "capabilities": ["text-to-cad", "text-to-svg"],
-  "compute": ["cuda", "cpu"],
+  "capabilities": [
+    "text-to-cad",
+    "text-to-svg",
+    "prompt-enhancer",
+    "storyboard"
+  ],
+  "compute": [
+    "cuda",
+    "cpu"
+  ],
   "min_ram_gb": 8,
-  "recommended_ram_gb": 16,
+  "recommended_ram_gb": 32,
   "offload_min_vram_gb": 2,
   "licence_class": "foss",
-  "validation": {"status": "untested", "notes": "New in 2.0. Run scripts/gpu_smoke_test.sh textcad to test it on your PC."},
+  "validation": {
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "Drawing with Qwen2.5-Coder 7B",
+        "seconds": 7,
+        "pipelines": [
+          "text_to_svg"
+        ]
+      },
+      {
+        "what": "Part with Qwen2.5-Coder 7B",
+        "seconds": 7,
+        "pipelines": [
+          "text_to_cad"
+        ]
+      }
+    ],
+    "notes": "llama.cpp itself was compiled and used on this PC with Qwen2.5-Coder. Gemma 4 and Qwen3.6, new in 2.7, have not been run there yet."
+  },
   "upstream": [
-    {"name": "llama.cpp, via llama-cpp-python", "url": "https://github.com/abetlen/llama-cpp-python", "version": "0.3.38", "license": "MIT"},
-    {"name": "Qwen2.5-Coder Instruct GGUF (Alibaba Qwen)", "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF", "version": "Q4_K_M", "license": "Apache-2.0"}
+    {
+      "name": "llama.cpp, via llama-cpp-python",
+      "url": "https://github.com/abetlen/llama-cpp-python",
+      "version": "0.3.38",
+      "license": "MIT"
+    },
+    {
+      "name": "Gemma 4 12B Instruct QAT (Google), GGUF by Unsloth",
+      "url": "https://huggingface.co/unsloth/gemma-4-12B-it-qat-GGUF",
+      "version": "UD-Q4_K_XL",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Qwen3.6 35B-A3B (Alibaba Qwen), GGUF by Unsloth",
+      "url": "https://huggingface.co/unsloth/Qwen3.6-35B-A3B-GGUF",
+      "version": "UD-Q4_K_XL",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Qwen2.5-Coder Instruct GGUF (Alibaba Qwen)",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+      "version": "Q4_K_M",
+      "license": "Apache-2.0"
+    }
   ],
-  "license": "MIT (llama.cpp) + Apache-2.0 (Qwen2.5-Coder 7B / 14B weights)",
+  "license": "MIT (llama.cpp) + Apache-2.0 (Gemma 4, Qwen3.6 and Qwen2.5-Coder weights)",
   "license_notes": "",
-  "platforms": ["linux"],
+  "platforms": [
+    "linux"
+  ],
   "requires_gpu": false,
   "min_vram_gb": 6,
   "recommended_vram_gb": 12,
@@ -24,34 +80,143 @@
   "approx_install_gb": 0.4,
   "needs_cuda_toolkit": false,
   "steps": [
-    {"type": "cuda_toolkit", "title": "CUDA toolkit (to compile llama.cpp for the GPU)", "version": "12.4",
-     "when": {"torch_variant": ["cuda"], "gpu_cc_min": 5.0}},
-    {"type": "pip", "title": "llama.cpp 0.3.38 for NVIDIA GPUs (compiles: about 5–15 min)",
-     "when": {"torch_variant": ["cuda"], "gpu_cc_min": 5.0},
-     "packages": ["llama-cpp-python==0.3.38"], "extra_args": ["--no-cache"], "timeout_s": 7200,
-     "env": {"CMAKE_ARGS": "-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES={cuda_arch}", "CMAKE_BUILD_PARALLEL_LEVEL": "{build_jobs}"}},
-    {"type": "pip", "title": "llama.cpp 0.3.38 for the CPU (compiles: about 5 min)",
-     "when": {"torch_variant": ["cuda"], "gpu_cc_max": 5.0},
-     "packages": ["llama-cpp-python==0.3.38"], "extra_args": ["--no-cache"], "timeout_s": 7200,
-     "env": {"CMAKE_ARGS": "-DGGML_CUDA=off", "CMAKE_BUILD_PARALLEL_LEVEL": "{build_jobs}"}},
-    {"type": "pip", "title": "llama.cpp 0.3.38 for the CPU (compiles: about 5 min)",
-     "when": {"torch_variant": ["cpu", "pypi"]},
-     "packages": ["llama-cpp-python==0.3.38"], "extra_args": ["--no-cache"], "timeout_s": 7200,
-     "env": {"CMAKE_ARGS": "-DGGML_CUDA=off", "CMAKE_BUILD_PARALLEL_LEVEL": "{build_jobs}"}}
+    {
+      "type": "cuda_toolkit",
+      "title": "CUDA toolkit (to compile llama.cpp for the GPU)",
+      "version": "12.4",
+      "when": {
+        "torch_variant": [
+          "cuda"
+        ],
+        "gpu_cc_min": 5.0
+      }
+    },
+    {
+      "type": "pip",
+      "title": "llama.cpp 0.3.38 for NVIDIA GPUs (compiles: about 5–15 min)",
+      "when": {
+        "torch_variant": [
+          "cuda"
+        ],
+        "gpu_cc_min": 5.0
+      },
+      "packages": [
+        "llama-cpp-python==0.3.38"
+      ],
+      "extra_args": [
+        "--no-cache"
+      ],
+      "timeout_s": 7200,
+      "env": {
+        "CMAKE_ARGS": "-DGGML_CUDA=on -DCMAKE_CUDA_ARCHITECTURES={cuda_arch}",
+        "CMAKE_BUILD_PARALLEL_LEVEL": "{build_jobs}"
+      }
+    },
+    {
+      "type": "pip",
+      "title": "llama.cpp 0.3.38 for the CPU (compiles: about 5 min)",
+      "when": {
+        "torch_variant": [
+          "cuda"
+        ],
+        "gpu_cc_max": 5.0
+      },
+      "packages": [
+        "llama-cpp-python==0.3.38"
+      ],
+      "extra_args": [
+        "--no-cache"
+      ],
+      "timeout_s": 7200,
+      "env": {
+        "CMAKE_ARGS": "-DGGML_CUDA=off",
+        "CMAKE_BUILD_PARALLEL_LEVEL": "{build_jobs}"
+      }
+    },
+    {
+      "type": "pip",
+      "title": "llama.cpp 0.3.38 for the CPU (compiles: about 5 min)",
+      "when": {
+        "torch_variant": [
+          "cpu",
+          "pypi"
+        ]
+      },
+      "packages": [
+        "llama-cpp-python==0.3.38"
+      ],
+      "extra_args": [
+        "--no-cache"
+      ],
+      "timeout_s": 7200,
+      "env": {
+        "CMAKE_ARGS": "-DGGML_CUDA=off",
+        "CMAKE_BUILD_PARALLEL_LEVEL": "{build_jobs}"
+      }
+    }
   ],
   "models": [
-    {"id": "qwen25-coder-7b", "title": "Qwen2.5-Coder 7B Instruct (Q4_K_M)", "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
-     "allow_patterns": ["qwen2.5-coder-7b-instruct-q4_k_m.gguf"], "size_gb": 4.68, "license": "Apache-2.0",
-     "required": false, "default": true,
-     "description": "Writes CAD programs. About 6 GB of GPU memory, or runs on the CPU (slower)."},
-    {"id": "qwen25-coder-14b", "title": "Qwen2.5-Coder 14B Instruct (Q4_K_M)", "repo": "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF",
-     "allow_patterns": ["qwen2.5-coder-14b-instruct-q4_k_m.gguf"], "size_gb": 8.99, "license": "Apache-2.0",
-     "required": false, "default": false,
-     "description": "Better at complex parts. About 11 GB of GPU memory."}
+    {
+      "id": "gemma4-12b",
+      "title": "Gemma 4 12B Instruct (QAT Q4)",
+      "repo": "unsloth/gemma-4-12B-it-qat-GGUF",
+      "revision": "980b060c40a8539ac159e0501a3e0f66a6365af3",
+      "allow_patterns": [
+        "gemma-4-12B-it-qat-UD-Q4_K_XL.gguf",
+        "mmproj-F16.gguf"
+      ],
+      "size_gb": 7.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": true,
+      "description": "The all-rounder: writes prompts, songs in many languages (Hindi, Kannada and others), storyboards and CAD programs, and can look at pictures. Fits a 12–16 GB GPU."
+    },
+    {
+      "id": "qwen36-35b",
+      "title": "Qwen3.6 35B-A3B (Q4)",
+      "repo": "unsloth/Qwen3.6-35B-A3B-GGUF",
+      "revision": "a483e9e6cbd595906af30beda3187c2663a1118c",
+      "allow_patterns": [
+        "Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf",
+        "mmproj-F16.gguf"
+      ],
+      "size_gb": 21.7,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "The best one for CAD programs and SVG. Runs partly on the GPU and partly in RAM: 16 GB of GPU memory and 32 GB of RAM or more."
+    },
+    {
+      "id": "qwen25-coder-14b",
+      "title": "Qwen2.5-Coder 14B Instruct (Q4_K_M)",
+      "repo": "Qwen/Qwen2.5-Coder-14B-Instruct-GGUF",
+      "allow_patterns": [
+        "qwen2.5-coder-14b-instruct-q4_k_m.gguf"
+      ],
+      "size_gb": 8.99,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "Older, for CAD programs and SVG only. About 11 GB of GPU memory."
+    },
+    {
+      "id": "qwen25-coder-7b",
+      "title": "Qwen2.5-Coder 7B Instruct (Q4_K_M)",
+      "repo": "Qwen/Qwen2.5-Coder-7B-Instruct-GGUF",
+      "allow_patterns": [
+        "qwen2.5-coder-7b-instruct-q4_k_m.gguf"
+      ],
+      "size_gb": 4.68,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "The model of earlier releases. Fast and small, but it makes more mistakes than Gemma 4 12B."
+    }
   ],
   "verify": "import llama_cpp; print('llama.cpp', llama_cpp.__version__, 'GPU offload' if llama_cpp.llama_supports_gpu_offload() else 'CPU only')",
   "notes": [
     "llama.cpp is compiled on your PC, so it is tuned to your CPU and GPU.",
-    "Models run locally and offline once downloaded."
+    "Models run locally and offline once downloaded.",
+    "‘Automatic’ in the tools uses the best model you have downloaded for that job."
   ]
 }

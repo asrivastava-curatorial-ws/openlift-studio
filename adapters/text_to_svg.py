@@ -11,12 +11,10 @@ from __future__ import annotations
 
 import json
 import re
-import time
-from pathlib import Path
 
 import _ol
 import _svg
-from text_to_cad import find_gguf, gpu_layers
+from _llm import LocalLLM
 
 SYSTEM = """You are an expert vector illustrator. You draw exactly what the user describes as clean, editable SVG 1.1 code for CorelDRAW, Inkscape and Illustrator.
 
@@ -101,10 +99,6 @@ def main() -> None:
     description = str(p.get("prompt") or "").strip()
     if len(description) < 6:
         _ol.fail("Describe the graphic first: what it shows, its style and colours, and any text.")
-    model_id = str(p.get("model") or "qwen25-coder-7b")
-    model_dir = (spec.get("models") or {}).get(model_id)
-    if not model_dir:
-        _ol.fail(f"The model {model_id} is not downloaded. Open Engines → Local language model.")
     attempts = max(1, min(8, int(p.get("attempts", 3))))
     temperature = float(p.get("temperature", 0.3))
     seed = int(p.get("seed", 42))
@@ -114,16 +108,8 @@ def main() -> None:
         size_mm = (float(p["width_mm"]), float(p["height_mm"]))
     work = spec.step_dir
 
-    import llama_cpp
-    from llama_cpp import Llama
-    gguf = find_gguf(model_dir)
-    gpu_ok = bool(llama_cpp.llama_supports_gpu_offload())
-    n_layers = gpu_layers(gguf, int(p.get("model_layers", 48)), gpu_ok)
-    where = "CPU" if n_layers == 0 else ("GPU" if n_layers < 0 else f"GPU ({n_layers} layers) + CPU")
-    _ol.progress(0.02, f"Loading {gguf.name} on the {where}")
-    t0 = time.time()
-    llm = Llama(model_path=str(gguf), n_ctx=int(p.get("context", 8192)), n_gpu_layers=n_layers, seed=seed, verbose=False)
-    _ol.log(f"model loaded in {time.time() - t0:.1f}s ({where}; llama.cpp {llama_cpp.__version__})")
+    llm = LocalLLM(spec, wanted=str(p.get("model") or "auto"), context=int(p.get("context", 12288)), seed=seed)
+    think = bool(p.get("think", False)) and llm.thinks
 
     messages = [{"role": "system", "content": SYSTEM}]
     for q, a in EXAMPLES:
@@ -140,15 +126,13 @@ def main() -> None:
     for attempt in range(1, attempts + 1):
         start = 0.05 + span * (attempt - 1)
         _ol.progress(start, f"Drawing (attempt {attempt}/{attempts})")
-        text, tokens = "", 0
-        for chunk in llm.create_chat_completion(messages=messages, temperature=temperature, top_p=0.95,
-                                                max_tokens=int(p.get("max_tokens", 3000)), seed=seed + attempt,
-                                                stream=True):
-            text += chunk["choices"][0].get("delta", {}).get("content") or ""
-            tokens += 1
-            if tokens % 40 == 0:
-                _ol.progress(start + span * 0.8 * min(1.0, tokens / 1500),
-                             f"Drawing (attempt {attempt}/{attempts}, {tokens} tokens)")
+
+        def on_tokens(n, thinking, start=start, attempt=attempt):
+            _ol.progress(start + span * 0.8 * min(1.0, n / 1500),
+                         f"{'Planning' if thinking else 'Drawing'} (attempt {attempt}/{attempts}, {n} tokens)")
+
+        text = llm.chat(messages, temperature=temperature, max_tokens=int(p.get("max_tokens", 4000)), think=think,
+                        seed=seed + attempt, on_tokens=on_tokens)
         svg = extract_svg(text)
         raw = work / f"attempt_{attempt}.svg.txt"
         raw.write_text(svg or text, encoding="utf-8")
@@ -174,7 +158,7 @@ def main() -> None:
     _ol.artifact("file", work / "attempts.json", "Attempts and errors")
     if final is None:
         _ol.fail(f"The model could not draw a valid SVG in {attempts} attempt(s). Last problem: {history[-1]['error']} "
-                 "Try a simpler description (one subject, a few colours, any text in quotes), the 14B model, or more attempts.")
+                 "Try a simpler description (one subject, a few colours, any text in quotes), a larger model, or more attempts.")
     out, info = final
     od = spec.out_dir("svg")
     slug = re.sub(r"[^a-z0-9]+", "-", description.lower())[:40].strip("-") or "drawing"

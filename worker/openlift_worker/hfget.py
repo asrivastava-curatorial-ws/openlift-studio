@@ -48,6 +48,7 @@ def main() -> int:
     repo = args["repo"]
     revision = args.get("revision") or "main"
     allow = args.get("allow_patterns") or None
+    ignore = args.get("ignore_patterns") or None
     cache_dir = args["cache_dir"]
     endpoint = args.get("endpoint") or None
     token = os.environ.get("HF_TOKEN") or None
@@ -74,7 +75,7 @@ def main() -> int:
         emit({"type": "error", "code": "network", "message": f"Could not reach Hugging Face: {e}"})
         return 6
 
-    files = [s for s in (info.siblings or []) if matches(s.rfilename, allow)]
+    files = [s for s in (info.siblings or []) if matches(s.rfilename, allow) and not (ignore and matches(s.rfilename, ignore))]
     total = sum((s.size or 0) for s in files)
     commit = info.sha or revision
     if allow and not files:
@@ -96,7 +97,7 @@ def main() -> int:
     t = threading.Thread(target=poll, daemon=True)
     t.start()
     try:
-        path = snapshot_download(repo, revision=commit, allow_patterns=allow, cache_dir=cache_dir,
+        path = snapshot_download(repo, revision=commit, allow_patterns=allow, ignore_patterns=ignore, cache_dir=cache_dir,
                                  token=token, endpoint=endpoint)
     except GatedRepoError:
         stop.set()

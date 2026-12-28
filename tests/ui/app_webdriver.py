@@ -11,7 +11,6 @@ inside WebKitGTK (CSP, workers and WebAssembly allowed), and a clean shutdown of
 
 from __future__ import annotations
 
-import base64
 import io
 import os
 import shutil
@@ -24,6 +23,7 @@ from pathlib import Path
 
 from PIL import Image
 from selenium import webdriver
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.options import ArgOptions
@@ -138,7 +138,7 @@ def main() -> int:
         check("UI connected to the worker (status bar: Ready)", True)
         WebDriverWait(d, 30).until(lambda x: x.find_elements(By.CSS_SELECTOR, ".tool-row"))
         cards = len(d.find_elements(By.CSS_SELECTOR, ".tool-row"))
-        check("home lists all tools", cards == 29, f"{cards}")
+        check("home lists all tools", cards == 49, f"{cards}")
         shot(d, "a02-home")
 
         def nav(label: str):
@@ -234,6 +234,84 @@ def main() -> int:
                 check("video subtitles in the desktop webview (.srt beside it)", False, str(e)[:200])
         else:
             print("(no prepared narration: see tests/ui/audio_ui.py prepare)")
+
+        # 2.7 (tests/ui/studio_ui.py prepare <folder>, then: add <folder> <data dir>): motion, before and after, a place
+        # seen from the inside, and the part painter, in WebKitGTK
+        def tile(label: str) -> bool:
+            nav("Library")
+            return d.execute_script("""const t = [...document.querySelectorAll('.tile')].find((e) => e.innerText.includes(arguments[0]));
+                if (!t) return false; t.dispatchEvent(new MouseEvent('dblclick', {bubbles: true})); return true;""", label)
+
+        def tried(name: str, picture: str, fn) -> None:
+            try:
+                ok, detail = fn()
+            except Exception as e:  # noqa: BLE001
+                ok, detail = False, f"{type(e).__name__}: {str(e)[:200]}"
+            shot(d, picture)
+            check(name, ok, str(detail))
+
+        js = d.execute_script
+        until = lambda expr, s=30: WebDriverWait(d, s, poll_frequency=0.4).until(lambda x: x.execute_script("return " + expr))  # noqa: E731
+        if tile("Motion 1"):
+            def motion():
+                until("[...document.querySelectorAll('.viewer .hud .badge')].some((e) => e.innerText.includes('Body motion'))", 60)
+                clock = "[...document.querySelectorAll('.anim-bar span')].pop().innerText"
+                until(f"!!document.querySelector('.anim-bar') && {clock}.includes('/')")
+                a = js("return " + clock)
+                time.sleep(1.2)
+                b = js("return " + clock)
+                return a != b, f"{a} → {b}"
+            tried("body motion plays in the desktop webview", "a08-motion", motion)
+
+            def compared():
+                assert tile("Version 1")
+                until("!!document.querySelector('.img-stage.cmp .split')")
+                until("[...document.querySelectorAll('.img-stage img')].length >= 2 && [...document.querySelectorAll('.img-stage img')].every((i) => i.naturalWidth > 0)")
+                r = js("const r = document.querySelector('.img-stage').getBoundingClientRect(); return [r.x, r.y, r.width, r.height]")
+                ActionChains(d).move_by_offset(0, 0).perform()
+                stage = d.find_element(By.CSS_SELECTOR, ".img-stage")
+                ActionChains(d).move_to_element_with_offset(stage, 0, int(-r[3] * 0.2)).click_and_hold().move_by_offset(int(-r[2] * 0.25), 0).release().perform()
+                time.sleep(0.4)
+                left = js("return parseFloat(document.querySelector('.split').style.left)")
+                return 20 < left < 30, f"line at {left:.0f} %"
+            tried("before and after by dragging in the desktop webview", "a09-before-after", compared)
+
+            def place():
+                assert tile("360° place")
+                until("!!document.querySelector('.viewer .hud .badge')", 90)
+                time.sleep(4)
+                sd = spread(shot(d, "a10-place"))
+                hint = js("return document.querySelector('.viewer').innerText")
+                return sd > 6 and "look around" in hint, f"std {sd:.1f}"
+            tried("a place opens from the inside in the desktop webview", "a10-place", place)
+
+            def painter():
+                data = worker_call(d, "GET", "/api/system")
+                photo = Path(os.environ.get("OPENLIFT_DATA_DIR") or data["data_dir"]) / "photos" / "yard.png"
+                nav("Image Studio")
+                next(e for e in d.find_elements(By.CSS_SELECTOR, ".subbar .seg-item") if "Change part" in text(e)).click()
+                WebDriverWait(d, 20, poll_frequency=0.4).until(lambda x: x.execute_script(
+                    "return !window.dispatchEvent(new CustomEvent('openlift-drop', {detail: [arguments[0]], cancelable: true}));", str(photo)))
+                until("!!document.querySelector('.ws-left .previews img')")
+                button = lambda label: next(e for e in d.find_elements(By.CSS_SELECTOR, "button") if label in text(e))  # noqa: E731
+                button("Paint the part").click()
+                until("!!document.querySelector('.painter canvas')")
+                time.sleep(0.5)
+                c = d.find_element(By.CSS_SELECTOR, ".painter canvas")
+                ActionChains(d).move_to_element_with_offset(c, -40, 20).click_and_hold().move_by_offset(40, 6).move_by_offset(40, -6).release().perform()
+                time.sleep(0.3)
+                shot(d, "a11-painter")
+                button("Use it").click()
+                until("!document.querySelector('.painter') && document.querySelectorAll('.ws-left .previews img').length >= 2")
+                button("Change what is painted").click()                       # opens with what was painted before
+                until("!!document.querySelector('.painter canvas') && ![...document.querySelectorAll('.painter button')].find((b) => b.innerText.includes('Use it')).disabled")
+                inked = js("""const c = document.querySelector('.painter canvas'), a = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+                    let n = 0; for (let i = 3; i < a.length; i += 4) n += a[i] > 0; return 100 * n / (c.width * c.height);""")
+                button("Cancel").click()
+                return 0.3 < inked < 20, f"{inked:.1f} % painted"
+            tried("painting a part in the desktop webview, and painting on later", "a12-painted", painter)
+        else:
+            print("(no prepared 2.7 results: see tests/ui/studio_ui.py add)")
 
         # 1.2.0: Draco/Basis decoders are inside the app; files made elsewhere open in WebKitGTK
         wasm = d.execute_async_script("""

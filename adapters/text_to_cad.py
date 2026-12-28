@@ -1,6 +1,9 @@
-"""Text → CAD: a local coding model (llama.cpp) writes a CadQuery program for the described part.
-OpenLift checks and builds each program in the CAD environment and sends any error back to the model
-for a fix, up to the chosen number of attempts.
+"""Text → CAD: a local language model (llama.cpp) writes a CadQuery program for the described part.
+
+Every program is built in the CAD environment. An error goes back to the model for a fix. A part that
+builds is measured and compared with the description (overall size, holes, round outsides, every stated
+dimension) and, when the model can see, looked at from four sides; what does not match goes back too. The
+part that matches best is kept, whichever attempt made it.
 
 Environment: llm. Builds with the cad environment (spec["pythons"]["cad"] + adapters/cad_check.py).
 Outputs: code_path, step_path, stl_path
@@ -9,14 +12,15 @@ Outputs: code_path, step_path, stl_path
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import subprocess
 import time
 from pathlib import Path
 
+import _cadspec
 import _ol
+from _llm import LocalLLM
 
 SYSTEM = """You are an expert mechanical CAD engineer. You write CadQuery 2 Python programs that build exactly the part the user describes.
 
@@ -35,7 +39,9 @@ Rules:
   pushPoints(pntList); rarray(xSpacing, ySpacing, xCount, yCount); polarArray(radius, startAngle, angle, count)
   fillet(radius); chamfer(length); shell(thickness)
   union(toUnion); cut(toCut); intersect(toIntersect); translate(vec); rotate(axisStartPoint, axisEndPoint, angleDegrees); mirror(mirrorPlane="XY")
-- Build the base body first, then add features. Keep fillet radii and chamfers smaller than the walls they touch.
+- Prefer simple solids at explicit coordinates, combined with union() and cut(), over long chains of face selections: it is easier to get right. Let bodies that join overlap by a little, and let cutting tools reach past the surface they cut.
+- circle(radius) takes the radius; hole(diameter) and cboreHole() take the diameter.
+- Build the base body first, then add material, then cut holes and pockets, then fillet or chamfer last. Keep fillet radii and chamfers smaller than the walls they touch.
 - `.fillet(r)` and `.chamfer(d)` change only the edges selected just before them: always select edges first, e.g. `.edges("|Z").chamfer(d)` for the vertical corner edges of a block, `.edges(">Z").fillet(r)` for its top edges, `.edges("%CIRCLE").chamfer(d)` for round edges. Never call them right after `.workplane()`, `.rect()` or `.pushPoints()`.
 - Keep the part centred on the origin in X and Y, standing on the XY plane (Z up).
 - Reply with one ```python code block and nothing else."""
@@ -129,6 +135,108 @@ result = (
     base.union(upright).cut(base_holes).cut(upright_holes)
     .translate((-base_len / 2, 0, 0))
 )"""),
+    ("An open-top electronics enclosure, outside 90 x 60 x 30 mm with 2.5 mm walls and floor, 4 mm rounded vertical "
+     "corners, four corner posts 7 mm in diameter with 2.5 mm pilot holes 12 mm deep for the lid screws, and a "
+     "12 mm cable hole in the middle of one short side.",
+     """import cadquery as cq
+
+length = 90.0
+width = 60.0
+height = 30.0
+wall = 2.5
+corner_r = 4.0
+post_d = 7.0
+pilot_d = 2.5
+pilot_depth = 12.0
+cable_d = 12.0
+
+outer = cq.Workplane("XY").box(length, width, height, centered=(True, True, False)).edges("|Z").fillet(corner_r)
+inner = (
+    cq.Workplane("XY").workplane(offset=wall)
+    .box(length - 2 * wall, width - 2 * wall, height, centered=(True, True, False))
+    .edges("|Z").fillet(corner_r - wall)
+)
+px = length / 2 - wall - post_d / 2 + 1.0  # overlap the walls
+py = width / 2 - wall - post_d / 2 + 1.0
+corners = [(px, py), (px, -py), (-px, py), (-px, -py)]
+posts = cq.Workplane("XY").pushPoints(corners).circle(post_d / 2).extrude(height)
+pilots = cq.Workplane("XY").workplane(offset=height - pilot_depth).pushPoints(corners).circle(pilot_d / 2).extrude(pilot_depth + 1)
+cable = cq.Workplane("YZ").workplane(offset=length / 2 - 2 * wall).center(0, height / 2).circle(cable_d / 2).extrude(4 * wall)
+
+result = outer.cut(inner).union(posts).cut(pilots).cut(cable)"""),
+    ("A stepped shaft 100 mm long: 25 mm diameter for the first 60 mm, then 18 mm diameter for 40 mm, with a 6 mm "
+     "wide, 3 mm deep, 30 mm long keyway in the middle of the thick part and 1 mm chamfers on both ends.",
+     """import cadquery as cq
+
+d1 = 25.0
+len1 = 60.0
+d2 = 18.0
+len2 = 40.0
+key_w = 6.0
+key_depth = 3.0
+key_len = 30.0
+chamfer = 1.0
+
+thick = cq.Workplane("XY").circle(d1 / 2).extrude(len1).faces("<Z").chamfer(chamfer)
+thin = cq.Workplane("XY").workplane(offset=len1).circle(d2 / 2).extrude(len2).faces(">Z").chamfer(chamfer)
+keyway = (
+    cq.Workplane("XY")
+    .box(key_depth + 5, key_w, key_len, centered=(False, True, True))
+    .translate((d1 / 2 - key_depth, 0, len1 / 2))
+)
+
+result = thick.union(thin).cut(keyway)"""),
+    ("A V-belt pulley, 80 mm outside diameter and 24 mm wide, with a groove 10 mm deep, 14 mm wide at the rim and "
+     "6 mm at the bottom, a 30 mm hub sticking out 10 mm on one side and a 12 mm bore.",
+     """import cadquery as cq
+
+outer_d = 80.0
+width = 24.0
+groove_depth = 10.0
+groove_top = 14.0
+groove_bottom = 6.0
+hub_d = 30.0
+hub_len = 10.0
+bore_d = 12.0
+
+r = outer_d / 2
+profile = [
+    (0, 0), (r, 0), (r, (width - groove_top) / 2),
+    (r - groove_depth, (width - groove_bottom) / 2), (r - groove_depth, (width + groove_bottom) / 2),
+    (r, (width + groove_top) / 2), (r, width), (hub_d / 2, width), (hub_d / 2, width + hub_len), (0, width + hub_len),
+]
+body = cq.Workplane("XZ").polyline(profile).close().revolve(360, (0, 0, 0), (0, 1, 0))
+bore = cq.Workplane("XY").workplane(offset=-1).circle(bore_d / 2).extrude(width + hub_len + 2)
+
+result = body.cut(bore)"""),
+    ("A shelf bracket: 80 x 40 mm base and 60 mm tall back plate, both 5 mm thick, joined by a 5 mm triangular rib in "
+     "the middle, two 5.5 mm screw holes in the back plate 40 mm apart and one in the base.",
+     """import cadquery as cq
+
+depth = 80.0
+width = 40.0
+height = 60.0
+t = 5.0
+rib_t = 5.0
+hole_d = 5.5
+hole_spacing = 40.0
+
+base = cq.Workplane("XY").box(depth, width, t, centered=(False, True, False))
+back = cq.Workplane("XY").box(t, width, height, centered=(False, True, False))
+rib = (
+    cq.Workplane("XZ").workplane(offset=-rib_t / 2)
+    .polyline([(t - 1, t - 1), (depth - 10, t - 1), (t - 1, height - 10)]).close()
+    .extrude(rib_t)
+)
+z_mid = t + (height - t) / 2
+back_holes = (
+    cq.Workplane("YZ").workplane(offset=-1)
+    .pushPoints([(width / 2 - 8, z_mid - hole_spacing / 2), (width / 2 - 8, z_mid + hole_spacing / 2)])
+    .circle(hole_d / 2).extrude(t + 2)
+)
+base_hole = cq.Workplane("XY").workplane(offset=-1).center(depth * 0.6, -width / 2 + 9).circle(hole_d / 2).extrude(t + 2)
+
+result = base.union(back).union(rib).cut(back_holes).cut(base_hole).translate((-depth / 2, 0, 0))"""),
 ]
 
 CODE_RE = re.compile(r"```(?:python|py)?[ \t]*\n(.*?)```", re.S)
@@ -141,42 +249,6 @@ def extract_code(text: str) -> str:
     if "cadquery" in (text or "") or "cq." in (text or ""):
         return text.strip().strip("`")
     return ""
-
-
-def find_gguf(model_dir: str | Path) -> Path:
-    files = sorted(Path(model_dir).rglob("*.gguf"))
-    if not files:
-        _ol.fail(f"No .gguf file in {model_dir}. Download the model again in Engines.")
-    whole = [f for f in files if not re.search(r"-\d{5}-of-\d{5}\.gguf$", f.name)]
-    return whole[0] if whole else next((f for f in files if "-00001-of-" in f.name), files[0])
-
-
-def free_vram_gb() -> float | None:
-    exe = shutil.which("nvidia-smi")
-    if not exe:
-        return None
-    idx = (os.environ.get("CUDA_VISIBLE_DEVICES") or "0").split(",")[0]
-    try:
-        out = subprocess.run([exe, "-i", idx, "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=10).stdout
-        return float(out.strip().splitlines()[0]) / 1024
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
-
-
-def gpu_layers(model_file: Path, layers: int, gpu_ok: bool) -> int:
-    """All layers on the GPU when the model fits in free memory (plus room for the context), a share
-    of them when it partly fits, none on CPU-only builds or PCs."""
-    if not gpu_ok:
-        return 0
-    free = free_vram_gb()
-    size = model_file.stat().st_size / 1024**3
-    if free is None:
-        return -1
-    if free >= size + 1.5:
-        return -1
-    share = max(0.0, (free - 1.5) / size)
-    return int(layers * share)
 
 
 def request_text(description: str) -> str:
@@ -281,38 +353,89 @@ def left_out(skipped: list[dict]) -> str:
     return ", ".join(parts)
 
 
+def mismatch_text(issues: list[str]) -> str:
+    return ("That program builds, but the part does not match the description:\n- " + "\n- ".join(issues) +
+            "\n\nCorrect exactly these points, keep everything that is already right, and reply with the complete "
+            "program in one ```python block.")
+
+
+LOOK_SCHEMA = {
+    "type": "object",
+    "properties": {"what_it_shows": {"type": "string", "maxLength": 240}, "matches": {"type": "boolean"},
+                   "wrong_or_missing": {"type": "array", "maxItems": 4, "items": {"type": "string", "maxLength": 180}}},
+    "required": ["what_it_shows", "matches", "wrong_or_missing"],
+}
+
+
+def look_at_part(llm, description: str, built: dict, references: list | None = None) -> list[str]:
+    """What the model sees wrong in four views of the part ([] when it matches or cannot be judged). With the user's
+    reference pictures beside them, the part is compared with those too."""
+    if not (llm.sees and built.get("views")):
+        return []
+    refs = [str(x) for x in references or []]
+    size = " × ".join(f"{x:g}" for x in built["size_mm"])
+    question = (f"The {'first ' if refs else ''}picture shows one CAD part from four sides (isometric, top, front, right side). "
+                f"It measures {size} mm.\nIt should be:\n{description}\n\n"
+                + (f"The other {len(refs)} picture(s) are the photos or drawings the part is made from: it should look like "
+                   "the part in them, apart from colour and material.\n\n" if refs else "")
+                + "Compare shape and features only. Is a described feature missing, in the wrong place or plainly the wrong "
+                "shape? Ignore exact sizes, colours, and anything the description does not mention. Only report what you "
+                "can clearly see.")
+    try:
+        seen = llm.look([built["views"], *refs], question, schema=LOOK_SCHEMA,
+                        system="You are a careful CAD reviewer. You report only clear errors.")
+    except Exception as e:  # noqa: BLE001 - an extra check, never a reason to fail
+        _ol.log(f"(could not look at the part: {type(e).__name__}: {e})")
+        return []
+    if not seen:
+        return []
+    _ol.log(f"looked at the part: {seen.get('what_it_shows')} → {'matches' if seen.get('matches') else 'differs'}")
+    return [] if seen.get("matches") else [str(x) for x in seen.get("wrong_or_missing") or [] if str(x).strip()][:3]
+
+
 def main() -> None:
     spec = _ol.load_spec()
     p = spec.params
     description = str(p.get("prompt") or "").strip()
+    enhanced = spec.outputs.get("enhanced") or {}
+    request = str(enhanced.get("request") or description)       # the user's own words: their numbers must be there
     if len(description) < 8:
         _ol.fail("Describe the part first (its shape, main dimensions in mm and features such as holes).")
-    model_id = str(p.get("model") or "qwen25-coder-7b")
-    model_dir = spec["models"].get(model_id)
-    if not model_dir:
-        _ol.fail(f"The model {model_id} is not downloaded. Open Engines → Local language model.")
     cad_python = (spec.get("pythons") or {}).get("cad")
     if not cad_python or not Path(cad_python).exists():
         _ol.fail("Text → CAD builds the part with the CAD tools: install “CAD export (OpenCascade)” in Engines.")
     checker = Path(__file__).resolve().parent / "cad_check.py"
     attempts = max(1, min(8, int(p.get("attempts", 4))))
     temperature = float(p.get("temperature", 0.2))
-    seed = int(p.get("seed", 42))
     timeout = float(p.get("build_timeout", 90))
+    verify = bool(p.get("verify", True))
     work = spec.step_dir
+    references = spec.input_list("references")[:4]
+    llm = LocalLLM(spec, wanted=str(p.get("model") or "auto"), vision=verify or bool(references),
+                   context=int(p.get("context", 12288)), seed=int(p.get("seed", 42)))
+    if references and not llm.sees:
+        _ol.warn(f"{llm.name} cannot see pictures, so your {len(references)} reference picture(s) were not used. "
+                 "Gemma 4 and Qwen3.6 can: download one in Engines → Local language model.")
+        references = []
+    elif references and not enhanced.get("pictures_read"):
+        _ol.progress(0.02, f"Looking at your {len(references)} picture(s)")
+        seen = _cadspec.read_references(llm, references, description)
+        if seen:
+            _ol.log(seen)
+            description = f"{description}\n\n{seen}"
+    think = bool(p.get("think", True)) and llm.thinks and llm.fast      # partly on the CPU it would take an hour
+    minutes = max(0.0, float(p.get("max_minutes", 8)))                    # after that, a part that builds is good enough
+    begun = time.time()
 
-    import llama_cpp
-    from llama_cpp import Llama
-
-    gguf = find_gguf(model_dir)
-    gpu_ok = bool(llama_cpp.llama_supports_gpu_offload())
-    n_layers = gpu_layers(gguf, int(p.get("model_layers", 48)), gpu_ok)
-    where = "CPU" if n_layers == 0 else ("GPU" if n_layers < 0 else f"GPU ({n_layers} layers) + CPU")
-    _ol.progress(0.02, f"Loading {gguf.name} on the {where}")
-    t0 = time.time()
-    llm = Llama(model_path=str(gguf), n_ctx=int(p.get("context", 8192)), n_gpu_layers=n_layers, seed=seed,
-                verbose=False)
-    _ol.log(f"model loaded in {time.time() - t0:.1f}s ({where}; llama.cpp {llama_cpp.__version__})")
+    wanted = None
+    if verify:
+        _ol.progress(0.04, "Reading the dimensions")
+        ask = [{"role": "system", "content": _cadspec.SPEC_SYSTEM}]
+        for q, a in _cadspec.SPEC_EXAMPLES:
+            ask += [{"role": "user", "content": q}, {"role": "assistant", "content": json.dumps(a)}]
+        wanted = llm.chat_json(ask + [{"role": "user", "content": description}], _cadspec.SPEC_SCHEMA,
+                               temperature=0.0, max_tokens=400)
+        _ol.log(f"expected: {json.dumps(wanted)}")
 
     messages = [{"role": "system", "content": SYSTEM}]
     for q, a in EXAMPLES:
@@ -322,45 +445,68 @@ def main() -> None:
     base_len = len(messages)
 
     history: list[dict] = []
+    best: dict | None = None            # {"result", "code", "issues", "score", "attempt"}
     result: dict = {}
-    code = ""
-    span = 0.9 / attempts
+    looks = 0
+    span = 0.88 / attempts
     for attempt in range(1, attempts + 1):
-        start = 0.05 + span * (attempt - 1)
-        _ol.progress(start, f"Writing the program (attempt {attempt}/{attempts})")
-        text, tokens, t1 = "", 0, time.time()
-        for chunk in llm.create_chat_completion(messages=messages, temperature=temperature, top_p=0.95,
-                                                max_tokens=int(p.get("max_tokens", 1600)), seed=seed + attempt,
-                                                stream=True):
-            delta = chunk["choices"][0].get("delta", {}).get("content") or ""
-            text += delta
-            tokens += 1
-            if tokens % 40 == 0:
-                _ol.progress(start + span * 0.6 * min(1.0, tokens / 900),
-                             f"Writing the program (attempt {attempt}/{attempts}, {tokens} tokens)")
+        start = 0.06 + span * (attempt - 1)
+        what = f"Writing the program (attempt {attempt}/{attempts})"
+        _ol.progress(start, what)
+        t1 = time.time()
+
+        def on_tokens(n, thinking, start=start, what=what, t1=t1):
+            _ol.progress(start + span * (0.35 * min(1, n / 3000) if thinking else 0.35 + 0.3 * min(1, n / 900)),
+                         f"{'Working out the geometry' if thinking else what} ({n} tokens, {time.time() - t1:.0f} s)")
+
+        text = llm.chat(messages, temperature=min(0.9, temperature + 0.1 * (attempt - 1)),
+                        max_tokens=int(p.get("max_tokens", 2400)), think=think, think_budget=3500,
+                        seed=llm.seed + attempt, on_tokens=on_tokens)
         code = extract_code(text)
         program = work / f"attempt_{attempt}.py"
         program.write_text(code or text, encoding="utf-8")
-        _ol.log(f"attempt {attempt}: {tokens} tokens in {time.time() - t1:.1f}s")
+        _ol.log(f"attempt {attempt}: {getattr(llm, 'tokens', 0)} tokens in {time.time() - t1:.1f}s")
+        issues: list[str] = []
+        score = 0.0
         if not code:
             result = {"ok": False, "stage": "format", "line": None,
                       "error": "The reply contained no Python code block."}
         else:
             _ol.progress(start + span * 0.7, f"Building and checking the part (attempt {attempt}/{attempts})")
             result = check(cad_python, checker, program, work / f"build_{attempt}", timeout)
-        history.append({"attempt": attempt, "ok": result.get("ok", False), "stage": result.get("stage"),
-                        "error": result.get("error"), "line": result.get("line"), "program": program.name})
         if result.get("ok"):
-            _ol.log(f"attempt {attempt}: valid solid, {result['size_mm']} mm, {result['solids']} solid(s)")
+            if verify:
+                issues, score = _cadspec.compare(wanted, result, request, code)
+                if not issues and looks < 2:
+                    _ol.progress(start + span * 0.85, "Looking at the part from four sides")
+                    issues = look_at_part(llm, description, result, references)
+                    looks += 1
+                    score -= 0.08 * len(issues)
+            else:
+                score = 1.0
+            _ol.log(f"attempt {attempt}: valid solid, {result['size_mm']} mm, {result['solids']} solid(s), match {score:.0%}"
+                    + ("".join(f"\n  - {i}" for i in issues)))
+            if best is None or score > best["score"]:
+                best = {"result": result, "code": code, "issues": issues, "score": score, "attempt": attempt}
+        else:
+            _ol.log(f"attempt {attempt} failed ({result.get('stage')}): {result.get('error')}")
+        history.append({"attempt": attempt, "ok": result.get("ok", False), "stage": result.get("stage"),
+                        "error": result.get("error"), "line": result.get("line"), "program": program.name,
+                        "match": round(score, 3) if result.get("ok") else None, "differs": issues})
+        if result.get("ok") and not issues:
             break
-        _ol.log(f"attempt {attempt} failed ({result.get('stage')}): {result.get('error')}")
-        # keep the context short: the request, the latest program and what went wrong with it
+        if time.time() - begun > 60 * minutes and (best or attempt >= 2):
+            _ol.log(f"stopped after {attempt} attempt(s) and {(time.time() - begun) / 60:.0f} minutes")
+            break
+        # keep the context short: the request, the latest program and what is wrong with it
         del messages[base_len:]
         messages += [{"role": "assistant", "content": f"```python\n{code}\n```" if code else text[:4000]},
-                     {"role": "user", "content": repair_text(result, code)}]
+                     {"role": "user", "content": mismatch_text(issues) if result.get("ok") else repair_text(result, code)}]
 
     skipped: list[dict] = []
-    if not result.get("ok"):
+    if best:
+        result, code = best["result"], best["code"]
+    else:
         _ol.progress(0.95, "Building the last programs without what failed (fillets, chamfers, unknown arguments)")
         found = rescue(cad_python, checker, work, history, timeout)
         if found:
@@ -370,19 +516,25 @@ def main() -> None:
                             "skipped": skipped})
             _ol.warn(f"The part was built without {left_out(skipped)}, which the model could not get right "
                      f"({skipped[0]['error']}). Check the part; part.py lists what was left out, to add in FreeCAD "
-                     "or CQ-editor. The 14B model makes fewer of these mistakes.")
+                     "or CQ-editor. A larger model (Qwen3.6 35B) makes fewer of these mistakes.")
+            if verify:
+                issues, score = _cadspec.compare(wanted, result, request, code)
+                best = {"result": result, "code": code, "issues": issues, "score": score, "attempt": "lenient"}
     (work / "attempts.json").write_text(json.dumps(history, indent=1), encoding="utf-8")
     _ol.artifact("file", work / "attempts.json", "Attempts and errors")
     if not result.get("ok"):
-        _ol.fail(f"The model could not write a working program in {attempts} attempt(s). Last problem: "
-                 f"{result.get('error')}. Try describing the part step by step (base shape first, then each "
-                 "feature with its position and size), choose the 14B model, or allow more attempts.")
+        _ol.fail(f"The model could not write a working program in {len(history)} attempt(s). Last problem: "
+                 f"{result.get('error')}. Try ‘Improve my description first’, describe the part step by step (base "
+                 "shape first, then each feature with its position and size), choose a larger model such as "
+                 "Qwen3.6 35B, or allow more attempts.")
+    if best and best["issues"]:
+        _ol.warn("Check the part, it may differ from the description: " + " ".join(best["issues"][:3]))
 
     od = spec.out_dir("cad")
     part = od / "part.py"
-    header = ("# Generated by OpenLift Studio Text → CAD with " + gguf.name + " (local, Apache-2.0 weights).\n"
+    header = ("# Generated by OpenLift Studio Text → CAD with " + llm.name + " (local).\n"
               "# Edit the dimensions below and re-run in CQ-editor or FreeCAD (CadQuery workbench).\n"
-              "# Request: " + " ".join(description.split())[:400] + "\n\n")
+              "# Request: " + " ".join(request.split())[:400] + "\n\n")
     note = ""
     if skipped:  # line numbers in part.py: the program's own plus the header above it
         shift = header.count("\n")
@@ -400,9 +552,16 @@ def main() -> None:
     _ol.metric("size_mm", f"{x:g} × {y:g} × {z:g}")
     _ol.metric("volume_cm3", round(result["volume_mm3"] / 1000, 2))
     _ol.metric("solids", result["solids"])
+    if best and verify:
+        _ol.metric("match", f"{best['score']:.0%}")
+    if result.get("holes"):
+        _ol.metric("holes", ", ".join(f"{h['count']} × Ø{h['diameter']:g}" for h in result["holes"][:6]))
     if skipped:
         _ol.metric("left_out", left_out(skipped))
     _ol.artifact("cad", step, "STEP (solid, mm)")
+    if result.get("views"):
+        shutil.copyfile(result["views"], od / "views.png")
+        _ol.artifact("image", od / "views.png", "Four views")
     _ol.artifact("code", part, "Editable CadQuery program")
     _ol.artifact("mesh", stl, "STL", up="+Z")
     _ol.output("code_path", str(part))

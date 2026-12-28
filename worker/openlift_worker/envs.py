@@ -75,6 +75,13 @@ class EnvManager:
         except Exception:
             return None
 
+    def _read_stamp_of(self, backend_id: str) -> dict | None:
+        p = self.paths.env_dir(backend_id) / STAMP
+        try:
+            return json.loads(p.read_text("utf-8")) if p.exists() else None
+        except (OSError, ValueError):
+            return None
+
     def fingerprint(self, m: BackendManifest) -> str:
         s = self.store.settings
         return m.fingerprint({"torch_variant": s.torch_variant})
@@ -92,6 +99,10 @@ class EnvManager:
             partial = self.paths.env_dir(m.id).exists()
             return {"state": "partial" if partial else "not_installed"}
         state = "installed" if stamp.get("fingerprint") == self.fingerprint(m) else "outdated"
+        if m.base and state == "installed":
+            base = self._read_stamp_of(m.base)
+            if not base or base.get("installed_at") != stamp.get("base_installed_at"):
+                state = "outdated"  # the engine it builds on was removed or installed again
         return {"state": state, "installed_at": stamp.get("installed_at"), "versions": stamp.get("versions", {}),
                 "cuda_home": stamp.get("cuda_home")}
 
@@ -228,6 +239,12 @@ class EnvManager:
         ctx: dict = {"cuda_home": None, "torch_cuda": None, "constraints": env_dir / "openlift-constraints.txt",
                      "py": py, "src": src, "manifest": m}
         ctx["constraints"].write_text("", "utf-8")
+        base_stamp = None
+        if m.base:
+            base_stamp = self._read_stamp_of(m.base)
+            if not base_stamp:
+                raise InstallError(f"{m.title} builds on another engine ({m.base}) that is not installed yet. Install that first.")
+            self._layer_on(m, rep)
         for i, st in enumerate(steps, start=1):
             if rep.cancelled.is_set():
                 raise Cancelled()
@@ -235,7 +252,12 @@ class EnvManager:
             rep.progress(i / total, title)
             rep.log(f"==> [{i}/{len(steps)}] {title}")
             handler = getattr(self, f"_step_{st.type}")
-            handler(st, ctx, rep)
+            try:
+                handler(st, ctx, rep)
+            except (InstallError, ProcessFailed) as e:
+                if not st.optional:
+                    raise
+                rep.log(f"(optional) {title} did not work here, going on without it: {str(e).splitlines()[0][:300]}")
         if m.top_up:
             rep.log("==> Extra packages: " + ", ".join(m.top_up))
             self._run(self._pip_cmd(ctx) + list(m.top_up), rep)
@@ -247,9 +269,29 @@ class EnvManager:
             "torch_variant": s.torch_variant, "cuda_home": ctx["cuda_home"], "gpu_cc": gpu_cc,
             "steps": [st.title or st.type for st in steps], "versions": versions, "top_up": list(m.top_up),
         }
+        if base_stamp:
+            stamp["base_installed_at"] = base_stamp.get("installed_at")
         (env_dir / STAMP).write_text(json.dumps(stamp, indent=2), "utf-8")
         rep.progress(1.0, "Installed")
         return stamp
+
+    def _site_packages(self, backend_id: str) -> Path:
+        env = self.paths.env_dir(backend_id)
+        found = [env / "Lib" / "site-packages"] if sys.platform == "win32" else sorted(env.glob("lib/python3*/site-packages"))
+        if not found or not found[0].is_dir():
+            raise InstallError(f"The environment of {backend_id} is incomplete; install it again.")
+        return found[0]
+
+    def _layer_on(self, m: BackendManifest, rep: Reporter) -> None:
+        """Let this environment see the packages of ``m.base``: its own packages come first on sys.path,
+        the base's after them. The path is relative to sys.prefix, so moving the storage folder keeps it."""
+        own, base = self._site_packages(m.id), self._site_packages(m.base)
+        if own.parent.name != base.parent.name:
+            raise InstallError(f"{m.title} needs the same Python version as {m.base}; install {m.base} again.")
+        rel = os.path.relpath(base, self.paths.env_dir(m.id))
+        (own / "zz_openlift_base.pth").write_text(
+            f"import os, sys, site; site.addsitedir(os.path.normpath(os.path.join(sys.prefix, {rel!r})))\n", "utf-8")
+        rep.log(f"Using the packages of {m.base} (nothing is installed twice)")
 
     def _verify(self, m: BackendManifest, ctx: dict, rep: Reporter) -> dict:
         versions: dict = {}
@@ -290,6 +332,9 @@ class EnvManager:
         if "{cuda_arch}" in value:  # CMake form of this GPU's architecture, e.g. 8.6 -> 86
             cc = self._gpu_cc()
             value = value.replace("{cuda_arch}", str(int(round(cc * 10))) if cc else "native")
+        if "{cuda_arch_dotted}" in value:  # natten's form, e.g. 8.6
+            cc = self._gpu_cc()
+            value = value.replace("{cuda_arch_dotted}", f"{cc:.1f}" if cc else "8.0;8.6;8.9;9.0")
         if "{build_jobs}" in value:
             value = value.replace("{build_jobs}", str(system.auto_build_jobs(self.store.settings.max_build_jobs)))
         return value
@@ -484,6 +529,7 @@ class EnvManager:
         env.update({
             "OPENLIFT_SRC": str(self.paths.backend_src(m.id)),
             "OPENLIFT_BACKEND": m.id,
+            **({"OPENLIFT_BASE_SRC": str(self.paths.backend_src(m.base))} if m.base else {}),
             "VIRTUAL_ENV": str(self.paths.env_dir(m.id)),
             "OPENLIFT_MODELS": str(self.paths.models),
             "HF_HOME": str(self.paths.hf_home),

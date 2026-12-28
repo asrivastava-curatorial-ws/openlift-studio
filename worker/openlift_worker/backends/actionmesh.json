@@ -1,0 +1,241 @@
+{
+  "id": "actionmesh",
+  "title": "Video → animated 3D model (ActionMeshV2)",
+  "summary": "Animates a 3D model to follow a video: one it makes from the first frame, or your own. Animals, objects and characters, not only people. Animated GLB (skinned or exact morph targets) or animated Gaussian splats. Uses TripoSG's packages.",
+  "category": "character",
+  "capabilities": [
+    "video-to-4d",
+    "mesh-animation",
+    "splat-animation"
+  ],
+  "compute": [
+    "cuda"
+  ],
+  "min_ram_gb": 24,
+  "recommended_ram_gb": 32,
+  "licence_class": "non-commercial",
+  "non_commercial": true,
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.7.2. Its own code was run here on a CPU with tiny stand-in models; the real weights need a GPU. Run scripts/gpu_smoke_test.sh animate4d (and animate4dgs for Gaussians) to test it on your PC."
+  },
+  "upstream": [
+    {
+      "name": "ActionMeshV2 (Meta Reality Labs, UCL)",
+      "url": "https://github.com/facebookresearch/ActionMeshV2",
+      "version": "faa3d3c (2026-12-22)",
+      "license": "FAIR Noncommercial Research License"
+    },
+    {
+      "name": "ActionMeshV2 weights",
+      "url": "https://huggingface.co/facebook/ActionMeshV2",
+      "version": "d0f256c",
+      "license": "FAIR Noncommercial Research License"
+    },
+    {
+      "name": "DINOv2 ViT-L (video encoder)",
+      "url": "https://huggingface.co/facebook/dinov2-large",
+      "version": "47b73ee",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "TripoSplat (animated Gaussians only)",
+      "url": "https://github.com/VAST-AI-Research/TripoSplat",
+      "version": "d8db9e0",
+      "license": "MIT"
+    },
+    {
+      "name": "TripoSplat-Training (its VAE, animated Gaussians only)",
+      "url": "https://github.com/runjie-yan/TripoSplat-Training",
+      "version": "bc94db8",
+      "license": "MIT"
+    },
+    {
+      "name": "gsplat (animated Gaussians only)",
+      "url": "https://github.com/nerfstudio-project/gsplat",
+      "version": "1.5.3",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "tensordict",
+      "url": "https://github.com/pytorch/tensordict",
+      "version": "0.7.2",
+      "license": "MIT"
+    },
+    {
+      "name": "fast-simplification",
+      "url": "https://github.com/pyvista/fast-simplification",
+      "version": "0.2.0",
+      "license": "MIT"
+    }
+  ],
+  "license": "FAIR Noncommercial Research License (code and weights); TripoSG's diso and RMBG-1.4 are non-commercial too",
+  "license_notes": "Meta's FAIR Noncommercial Research License allows non-commercial research, development and education only, and covers what you make with it: animations from this engine may not be used for commercial advantage or payment. It also requires following the FAIR Acceptable Use Policy. Check before using its animations in a ticketed gallery, a product or anything sold.",
+  "platforms": [
+    "linux"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 10,
+  "recommended_vram_gb": 16,
+  "python": "3.10",
+  "approx_install_gb": 0.5,
+  "base": "triposg",
+  "steps": [
+    {
+      "type": "git",
+      "title": "ActionMeshV2 source (pinned)",
+      "url": "https://github.com/facebookresearch/ActionMeshV2.git",
+      "rev": "faa3d3c092b989f65af71afe911b18751c54abd8",
+      "dest": "ActionMeshV2"
+    },
+    {
+      "type": "pip",
+      "title": "ActionMeshV2 requirements",
+      "packages": [
+        "fast-simplification==0.2.0",
+        "tensordict==0.7.2",
+        "cloudpickle==3.1.1",
+        "orjson==3.10.18",
+        "imageio-ffmpeg==0.6.0"
+      ],
+      "no_deps": true
+    },
+    {
+      "type": "git",
+      "title": "TripoSplat source (animated Gaussians)",
+      "url": "https://github.com/VAST-AI-Research/TripoSplat.git",
+      "rev": "d8db9e018b413dd9c4a9fe22463781bf98e8e68d",
+      "dest": "TripoSplat",
+      "optional": true
+    },
+    {
+      "type": "git",
+      "title": "TripoSplat-Training source (animated Gaussians)",
+      "url": "https://github.com/runjie-yan/TripoSplat-Training.git",
+      "rev": "bc94db87dd4b748d1edac5d28231c1e152e46508",
+      "dest": "TripoSplat-Training",
+      "optional": true
+    },
+    {
+      "type": "cuda_toolkit",
+      "title": "CUDA 12.4 compiler, to build gsplat (animated Gaussians)",
+      "version": "12.4",
+      "pip_packages": [
+        "nvidia-cuda-nvcc-cu12==12.4.131",
+        "nvidia-cuda-cccl-cu12==12.4.127",
+        "nvidia-cuda-runtime-cu12==12.4.127"
+      ],
+      "optional": true
+    },
+    {
+      "type": "pip",
+      "title": "gsplat's own packages (animated Gaussians)",
+      "packages": [
+        "rich==14.0.0",
+        "markdown-it-py==3.0.0",
+        "mdurl==0.1.2",
+        "pygments==2.19.1"
+      ],
+      "no_deps": true,
+      "optional": true
+    },
+    {
+      "type": "pip",
+      "title": "Build gsplat (animated Gaussians)",
+      "packages": [
+        "gsplat==1.5.3"
+      ],
+      "extra_args": [
+        "--no-binary",
+        "gsplat"
+      ],
+      "no_build_isolation": true,
+      "needs_cuda_toolkit": true,
+      "timeout_s": 3600,
+      "optional": true,
+      "no_deps": true
+    }
+  ],
+  "models": [
+    {
+      "id": "actionmesh-mesh",
+      "title": "ActionMeshV2: motion model and mesh coupler",
+      "repo": "facebook/ActionMeshV2",
+      "revision": "d0f256c0a93793548ccaf161bd32991d4a3b49fc",
+      "allow_patterns": [
+        "config.json",
+        "LICENSE.txt",
+        "motion_diffusion_model/*",
+        "mesh/*"
+      ],
+      "size_gb": 10.52,
+      "license": "FAIR Noncommercial Research License"
+    },
+    {
+      "id": "actionmesh-gaussians",
+      "title": "ActionMeshV2: Gaussian splat coupler (animated splats)",
+      "repo": "facebook/ActionMeshV2",
+      "revision": "d0f256c0a93793548ccaf161bd32991d4a3b49fc",
+      "allow_patterns": [
+        "config.json",
+        "LICENSE.txt",
+        "motion_diffusion_model/*",
+        "gaussians/*"
+      ],
+      "size_gb": 4.03,
+      "license": "FAIR Noncommercial Research License",
+      "required": false,
+      "default": false,
+      "description": "Only for animated Gaussian splats. The motion model is shared with the mesh set."
+    },
+    {
+      "id": "dinov2-large",
+      "title": "DINOv2 ViT-L, the video encoder",
+      "repo": "facebook/dinov2-large",
+      "revision": "47b73eefe95e8d44ec3623f8890bd894b6ea2d6c",
+      "allow_patterns": [
+        "*.json",
+        "model.safetensors"
+      ],
+      "size_gb": 1.22,
+      "license": "Apache-2.0"
+    },
+    {
+      "id": "triposg",
+      "title": "TripoSG 1.5B weights (makes the model from the first frame)",
+      "repo": "VAST-AI/TripoSG",
+      "size_gb": 3.2,
+      "license": "MIT"
+    },
+    {
+      "id": "rmbg14",
+      "title": "RMBG-1.4 background remover (videos on a plain background)",
+      "repo": "briaai/RMBG-1.4",
+      "allow_patterns": [
+        "*.json",
+        "*.py",
+        "*.safetensors",
+        "*.pth"
+      ],
+      "size_gb": 0.18,
+      "license": "bria-rmbg-1.4 (non-commercial)"
+    },
+    {
+      "id": "triposplat-animate",
+      "title": "TripoSplat weights with its VAE encoder (animated splats)",
+      "repo": "VAST-AI/TripoSplat",
+      "allow_patterns": [
+        "diffusion_models/triposplat_fp16.safetensors",
+        "vae/triposplat_vae_encoder_fp16.safetensors",
+        "vae/triposplat_vae_decoder_fp16.safetensors",
+        "vae/flux2-vae.safetensors",
+        "clip_vision/dino_v3_vit_h.safetensors"
+      ],
+      "size_gb": 4.1,
+      "license": "MIT",
+      "required": false,
+      "default": false,
+      "description": "Only for animated Gaussian splats. Files TripoSplat's own engine already downloaded are not fetched again."
+    }
+  ]
+}

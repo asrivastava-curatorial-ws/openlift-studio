@@ -38,6 +38,9 @@ def check(name: str, ok: bool, detail: str = "") -> None:
     print(("PASS " if ok else "FAIL ") + name + (f" — {detail}" if detail else ""), flush=True)
 
 
+REAL = ("Mesh tools", "Blender", "VTracer")      # engines that are really installed in the demo data
+
+
 def api(path: str):
     req = urllib.request.Request(URL + path, headers={"X-OpenLift-Token": TOKEN})
     return json.loads(urllib.request.urlopen(req).read())
@@ -94,7 +97,9 @@ def main() -> int:
         st = wait_storage(str(TARGET))
         check("storage moved to the new folder", st["custom"] and st["available"], st["path"])
         job = next(j for j in api("/api/jobs") if j["kind"] == "maintenance")
-        check("move job succeeded without tools needing a reinstall", job["status"] == "succeeded" and not job["warnings"],
+        # the demo data holds placeholders for the GPU engines, which rightly fail their check; the real ones must pass
+        broken = [n for n in REAL if any(n in w for w in job["warnings"])]
+        check("move job succeeded without real tools needing a reinstall", job["status"] == "succeeded" and not broken,
               f"{job['status']} {job['warnings']}")
         page.wait_for_timeout(1500)
         expect(card).to_contain_text(str(TARGET), timeout=10_000)
@@ -122,17 +127,20 @@ def main() -> int:
         # ---------------------------------------------------------------- a new job uses the moved tools
         nav(page, "Jobs")
         page.locator(".job-item", has_text="Gaussian splat").first.click()
-        page.locator(".artifact", has_text="Mesh from splat").locator("select").select_option("mesh_to_cad")
-        expect(page.locator(".callout", has_text="Ready to run")).to_be_visible(timeout=10_000)
-        page.get_by_role("button", name="Start job").click()
+        page.locator(".artifact", has_text="Mesh from splat").get_by_role("button", name="Send to…").click()
+        page.locator(".menu-item", has_text="Convert a mesh into STEP").click()
+        go = page.locator(".ws-right button", has_text="Start")
+        expect(go).to_be_enabled(timeout=10_000)
+        go.click()
         page.locator(".toast", has_text="Started").wait_for(timeout=10_000)
         t0, status = time.time(), ""
         while time.time() - t0 < 300:
-            status = page.locator(".card-head .badge").first.inner_text()
+            status = page.locator(".ws-center .card-head .badge").first.inner_text()
             if status in ("succeeded", "failed", "cancelled"):
                 break
             page.wait_for_timeout(1000)
-        step = page.locator(".artifact", has_text="STEP").locator(".path").first.inner_text()
+        step = next(a["path"] for j in api("/api/jobs") if j["pipeline"] == "mesh_to_cad"
+                    for a in api(f"/api/jobs/{j['id']}")["artifacts"] if a["path"].endswith(".step"))
         check("a new CAD job runs from the moved tools and saves into the new folder",
               status == "succeeded" and str(TARGET) in step, f"{status}: {step.strip()}")
 

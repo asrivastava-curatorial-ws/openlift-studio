@@ -21,6 +21,8 @@ BUNDLED = [
     ("JetBrains Mono (via @fontsource)", "5.x", "OFL-1.1", "https://github.com/JetBrains/JetBrainsMono"),
     ("Noto Sans, Noto Sans Devanagari, Noto Sans Kannada (exhibit viewer, via @fontsource)", "5.x", "OFL-1.1",
      "https://github.com/notofonts"),
+    ("YuNet face detector (keeps photos of people from being redrawn)", "2023mar", "MIT",
+     "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet"),
 ]
 CORE_PY = [
     ("FastAPI / Starlette", "MIT / BSD-3-Clause"), ("Uvicorn", "BSD-3-Clause"), ("Pydantic", "MIT"),
@@ -65,7 +67,7 @@ def main() -> None:
             w("| Weights | Source | Licence |")
             w("|---|---|---|")
             for s in m["models"]:
-                url = (s.get("adapter_args") or {}).get("url")
+                url = s.get("url") or (s.get("adapter_args") or {}).get("url")
                 src = (f"[{s['repo']}](https://huggingface.co/{s['repo']})" if s.get("repo")
                        else f"[{url.split('/')[2]}]({url})" if url else "upstream release")
                 lic = s.get("license") or "—"

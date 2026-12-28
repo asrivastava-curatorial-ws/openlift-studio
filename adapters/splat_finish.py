@@ -49,6 +49,10 @@ def main() -> None:
         _ol.fail(f"{src.name} could not be read as a Gaussian splat: {e}")
     n0 = _splat.count(g)
     steps: list[dict] = []
+    meta = (spec.get("input_meta") or {}).get(str(src), {})
+    if meta.get("inside"):        # a scene to stand in: its far, large splats are the walls and the sky, not floaters
+        _ol.log("A scene to stand in: kept whole, only compressed.")
+        p = {**p, "min_opacity": 0.0, "giants": False, "floaters": "off", "crop": "none", "remove_plane": False}
 
     def apply(name: str, keep: np.ndarray, detail: dict | None = None) -> None:
         nonlocal g
@@ -90,7 +94,6 @@ def main() -> None:
         g = _splat.reduce_sh(g, int(sh))
     od = spec.out_dir("finished")
     stem = src.stem
-    meta = (spec.get("input_meta") or {}).get(str(src), {})
     up = (spec.get("annotations") or {}).get(str(src), {}).get("up") or meta.get("up") or "-Y"
     out_ply = od / f"{stem}_clean.ply"
     _ol.progress(0.75, f"Writing {out_ply.name}")
@@ -98,7 +101,8 @@ def main() -> None:
     cams = src.parent / "cameras.json"
     if cams.exists():           # the viewer starts at the capture's photo viewpoints
         shutil.copyfile(cams, od / "cameras.json")
-    _ol.artifact("splat", out_ply, f"Cleaned splat ({n1:,} splats)", count=n1, up=up)
+    more = {k: meta[k] for k in ("inside", "eye") if meta.get(k)}
+    _ol.artifact("splat", out_ply, f"Cleaned splat ({n1:,} splats)", count=n1, up=up, **more)
     _ol.output("splat_path", str(out_ply))
     sizes = {"source": src.stat().st_size, "ply": out_ply.stat().st_size}
     if p.get("spz", True):
@@ -106,7 +110,7 @@ def main() -> None:
         _ol.progress(0.88, f"Compressing to {out_spz.name}")
         _splat.write_spz(out_spz, g)
         sizes["spz"] = out_spz.stat().st_size
-        _ol.artifact("splat", out_spz, f"Compressed splat, SPZ ({sizes['spz'] / 1e6:.1f} MB)", count=n1, up=up)
+        _ol.artifact("splat", out_spz, f"Compressed splat, SPZ ({sizes['spz'] / 1e6:.1f} MB)", count=n1, up=up, **more)
         _ol.output("spz_path", str(out_spz))
     report = {"source": str(src), "splats_in": n0, "splats_out": n1, "filters": steps,
               "sh_degree": _splat.sh_degree(g["shN"].shape[1]), "bytes": sizes, "up": up,

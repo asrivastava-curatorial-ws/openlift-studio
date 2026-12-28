@@ -14,6 +14,8 @@ export interface ViewTarget {
   kind: string;
   label?: string;
   up?: string;
+  inside?: boolean;       // a scene to stand in: start at its origin
+  before?: string;        // the picture this one was made from, for before / after
 }
 
 export interface Prefill {
@@ -170,6 +172,7 @@ export function onEvent(kind: string, data: any) {
     if (data.kind === "pipeline" && before?.status !== data.status && ["succeeded", "failed", "cancelled"].includes(data.status)) {
       scheduleAssets();
       if (data.pipeline === "clone_voice" && data.status === "succeeded") refreshVoices().catch(() => {});
+      if (data.pipeline === "improve_prompt") return;       // its result appears in the form that asked for it
       if (data.status === "succeeded") toast("ok", `Finished: ${data.title}`);
       else if (data.status === "failed") toast("err", `Failed: ${data.title}`);
     }
@@ -209,6 +212,11 @@ function scheduleAssets() {
     assetTimer = null;
     refreshAssets().catch(() => {});
   }, 500);
+}
+
+/** What the Viewer needs to know about a result (a job's artifact or a Library item). */
+export function viewOf(a: Json): ViewTarget {
+  return { path: a.path, kind: a.kind, label: a.label, up: a.up, inside: a.inside, before: a.before };
 }
 
 export function openInViewer(t: ViewTarget) {

@@ -1,5 +1,171 @@
 # Changelog
 
+## 2.7.2 — 2026-12-25 · Animated 3D models from video (ActionMeshV2)
+
+**Not yet run on a GPU:** ActionMeshV2's own code was run here on a CPU with tiny stand-in weights (meshes), and the
+splat path with a stand-in of the library, because gsplat builds only with CUDA. The GPU smoke test has new cases:
+`animate4d` and `animate4dgs`.
+
+### Video → animated 3D model (new engine: ActionMeshV2)
+
+- A video of one subject that moves, an animal, a toy, a machine or a character, becomes a 3D model that moves the
+  same way, with Meta's [ActionMeshV2](https://github.com/facebookresearch/ActionMeshV2), unmodified at a pinned commit.
+- The model is made from the first frame, as shape only (ActionMeshV2's own TripoSG) or painted from that frame by
+  TRELLIS.2. Or give your own GLB or OBJ: it follows the video and keeps its own textures. OpenLift's own GLBs (WebP
+  textures, turned nodes, several parts) are made ready for it by themselves; compressed ones are refused with a reason.
+- One animated GLB comes out: a skin of up to 1,024 joints, which plays everywhere, or one shape per frame (exact,
+  larger). The motion of the 128 deformation nodes is kept too (`nodes.npz`), with a picture of what the model saw.
+- **Which object** follows a named subject through a busy, real-world video: Grounding DINO finds it in the first
+  frame, SAM 2.1 follows it frame by frame and keeps only the last frames in memory, so long clips fit.
+- **Animated Gaussian splats** (optional: 4 GB of weights, TripoSplat's files, and gsplat, compiled on install).
+  ActionMeshV2's splats are Y-up and OpenLift's are −Y-up: they are turned on the way in and out, spherical harmonics
+  included, so they play in the Viewer as 4D splats.
+- Frames are read at the video's own rate up to 30 per second (or 12, 24, 30), from a chosen moment, for up to a minute.
+- Linux, NVIDIA GPU: 10 GB works, 16 GB is comfortable; below 24 GB the models wait in system memory until used.
+
+### Also new
+
+- **Text → animated 3D model**: a first frame is painted, filmed with a still camera on a plain background (FastWan 2.2
+  or Wan 2.2), and animated.
+- **Cut a subject out of a video** (Video): name it and get a transparent WebM, the subject on green, its mask and
+  every frame as a transparent PNG.
+- Packaged exhibits play animated GLBs in a loop, and the packager no longer simplifies them (which broke their skins).
+
+### Licence
+
+ActionMeshV2's code and weights are under Meta's FAIR Noncommercial Research License, which also covers what it makes:
+research and non-commercial use only, with attribution. The Engines page labels the engine non-commercial.
+
+## 2.7.1 — 2026-12-23 · Several pictures, and a smoke test that shows what it is doing
+
+**Not yet run on a GPU:** as with 2.7.0, the new parts were tested with the real code and tiny or stand-in models only.
+
+### Several pictures where the engine allows it
+
+- **Image → 3D, true to the picture (Pixal3D)** takes up to four pictures of one object: the front first, then quarter
+  turns to the right or left, or just the back. It uses Pixal3D's own multi-view mode and weights (optional, 22 GB in
+  Engines → Pixal3D). The cameras for the turns are made for you, and every picture is framed so the object is as tall as
+  in the front one. Each preview says which view it is, and ↑ moves a picture earlier.
+- **Which object** cuts the named object out of every picture, not only the first.
+- **Text → CAD** takes up to four photos, sketches or dimensioned drawings beside the description. Models that can see
+  (Gemma 4, Qwen3.6) read them once: shape, features and the dimensions written in them. They also compare the finished
+  part with them. Your description still decides the sizes. Other models say that the pictures were not used.
+- **Text or picture → Video** takes up to three pictures of objects, animals or drawn characters. The first frame is made
+  with them (FLUX.2 klein), then filmed. Photos of real people are not used.
+- The one-picture tools (TRELLIS.2, TripoSG, TripoSplat, Hunyuan3D, PartCrafter, cadrille) say why they take one picture,
+  and point to the tools that take more.
+
+### Smoke test and Text → CAD (reported on 2.7.0: "stuck" at Text → CAD)
+
+- `gpu_smoke_test.sh` shows each job's progress while it runs (it showed nothing until the job ended), and new
+  model downloads as they happen.
+- Text → CAD reads its long instructions once instead of on every attempt, stops "thinking" after 2 minutes, and starts no
+  new attempt after 8 minutes once a part builds. When too little GPU memory is free and the model runs partly on the
+  CPU, it says so and skips the thinking.
+
+### Corrected
+
+- Pixal3D's download was listed as 16.5 GB; it is 24 GB.
+- Two pictures dropped onto a tool in quick succession kept only the second.
+
+## 2.7.0 — 2026-12-22 · Pictures, video, animation, more 3D — and better songs and parts
+
+Roadmap items 2.4 to 2.7 in one release: 17 new tools (46 in all), 6 new engines (30 in all) and 2 new
+workspaces, Image Studio and Animation. Updating from 2.3.x keeps every installed engine and weight.
+
+**What has not run yet:** every new engine is marked "not yet tested on real hardware". The code was run here
+without a GPU, with the engines' real libraries and tiny random models, so calls, shapes and files are real,
+but nobody has judged a picture, clip, song or part made by the full models. The GPU smoke test has new cases
+for all of it. Details are in docs/TEST_REPORT.md.
+
+### Better songs and parts
+
+- **Prompt improver, optional.** ✨ *Improve now* under the text box of nine tools: a local language model writes
+  a detailed version into the box, says what it assumed, and one click brings your own words back. *Improve my
+  prompt first, every time I start* does it on every run; it is off until you tick it, and each tool remembers
+  its tick. The improver is also a tool of its own.
+- **Songs.**
+  - The improver writes what ACE-Step sings best, measured on ACE-Step's own 200 example songs: complete lyrics
+    with verses, chorus and bridge, sized to the length of the song (short sung lines, about 25 for 200 s), a
+    style note in full sentences, tempo and key. Plans with too many words, or without a chorus, go back.
+  - Two larger models, optional: **XL SFT** (4B, 50 steps, 18.6 GB) and the **4B planner** (7.9 GB). *Automatic*
+    uses the best ones you have downloaded.
+  - Versions are ranked by how clearly their words are sung (ACE-Step's own lyric alignment), the best first.
+- **Text → CAD.**
+  - **Gemma 4 12B** (7.9 GB) replaces Qwen2.5-Coder as the default model; **Qwen3.6 35B** (21.7 GB, for 16 GB GPUs
+    with 32 GB RAM) is the better choice for parts and drawings. The older models keep working.
+  - The part is measured and compared with the description: overall size, holes with their diameter, number and
+    depth, round outsides, and every stated dimension. What does not match goes back to the model with the
+    measured value; models with vision also look at the part from four sides.
+  - The attempt that matches best is kept, not the last one. *Match* in the results says how much was found.
+- **Text → SVG** uses the new models too, and can draw with OmniSVG.
+
+### Image Studio (new workspace)
+
+- **Text → Image**: FLUX.2 klein 4B, Z-Image Turbo, Qwen-Image 2512; styles, any shape, several versions, and
+  seamless 360° pictures.
+- **Edit a picture by instruction**: up to three pictures and one instruction (FLUX.2 klein, Qwen-Image-Edit 2511).
+- **Change part of a picture**: paint over it or name it; remove (LaMa), add, change, or extend the picture.
+  Several marked things are filled one by one at the photo's own sharpness, and everything further than a few
+  pixels away keeps its original pixels.
+- **Cut out** (BiRefNet) and **Enlarge** (Real-ESRGAN, 2–4 ×, tile by tile, seamless for 360° pictures).
+
+### Video
+
+- **Text or picture → Video**: 2–15 s at 24 fps with FastWan 2.2 5B, Wan 2.2 5B or HunyuanVideo 1.5. Without a
+  picture the first frame is painted first; longer clips continue from their own last frame.
+- **Enlarge and sharpen video**: SeedVR2 3B in groups of frames, or Real-ESRGAN frame by frame; the sound is kept.
+
+### Animation (new workspace)
+
+- **Story → Animated film**: a storyboard with characters that keep their look, then shots, clips, narration in
+  English or 20 Indian languages or a cloned voice, music that dips under it, titles and subtitles. The
+  storyboard can be made first (PDF and JSON), changed and given back; only what a change touches is made again.
+- **Text → Body motion** (NVIDIA Kimodo) and **Video → Body motion** (MediaPipe, no GPU): BVH files and a moving
+  mannequin or character. Only joint positions are kept from a video.
+- **Motion → Character** puts any BVH file on any rigged character; UniRig, Mixamo, VRM, Unreal and Rigify
+  skeletons are recognised by name, others by their shape.
+
+### More 3D
+
+- **Image → 3D, true to the picture** (Pixal3D), **Image → clean shape** (Hunyuan3D 2.1) and **Image → model in
+  parts** (PartCrafter). They share the environments of TRELLIS.2 and TripoSG and install in a minute.
+- **Which object**: every image → 3D tool can take one named thing out of a busy photo.
+- **Text → 3D model**: draws the object or figure first, then builds it with the engine you choose.
+- **360° picture or words → 3D place**: a panorama, a photo or a described place gets depth and hidden parts,
+  as a splat and as a light mesh. The Viewer and the exhibit packager open it from the inside, in VR at eye
+  height.
+
+### People and safety
+
+- Photos that show a face are not redrawn or animated, and no part that touches a person is repainted. Removing,
+  cutting out, enlarging and tracing work on every photo.
+- Every generated picture, and frames of every clip, pass a nudity check. Pictures carry their description, model
+  and seed, and the IPTC mark for AI-made pictures; films say so in their credits.
+
+### Interface
+
+- Before and after with a slider, a painter for parts, motions with play and scrub, scenes seen from the inside,
+  a storyboard gallery, and nine templates on Home with all 26 one click away.
+- Weights that two engines use are downloaded and stored once, and removed only when no engine needs them.
+- **Tested on:** twelve engines that passed your GPU smoke tests in 2.2 and 2.3 no longer say "not yet tested on
+  real hardware"; each tool names its own run.
+
+### Corrected
+
+- **Licences.** `diso`, which TripoSG uses for every shape, is CC BY-NC 4.0, not Apache-2.0 as listed until now:
+  TripoSG is non-commercial even with a transparent input picture. MMAudio was missing from the About page's
+  "check before commercial use" list.
+- The offline `.bvh`, `.spz` and painted-mask files are served by the worker like the other results.
+
+### For developers
+
+- Engines can be built on another engine's environment (`base` in the manifest); models can come from a plain URL
+  with a SHA-256.
+- A tool can name alternatives for a model (`a|b`: any one of them), and carry an improver kind.
+- 9 new test files; `check_manifests.py` resolves layered engines with their base; a test compares every run in
+  `gpu_smoke_test.sh` with the tools' real options.
+
 ## 2.3.2 — 2026-12-22 · IndicF5 speaks offline
 
 In the 2.3.1 GPU run, IndicF5 installed. The rest of the `voices` case passed again: Clone a voice,

@@ -30,6 +30,7 @@ class Step(BaseModel):
     when: When | None = None
     env: dict[str, str] = Field(default_factory=dict)
     timeout_s: int | None = None
+    optional: bool = False                      # a failure is logged and the installation goes on without it
     # torch
     torch: str | None = None
     torchvision: str | None = None
@@ -63,10 +64,11 @@ class Step(BaseModel):
 class ModelSpec(BaseModel):
     id: str
     title: str
-    kind: Literal["hf", "adapter"] = "hf"
+    kind: Literal["hf", "adapter", "url"] = "hf"
     repo: str | None = None
     revision: str = "main"
     allow_patterns: list[str] | None = None
+    ignore_patterns: list[str] | None = None
     size_gb: float = 0.0
     license: str = ""
     gated: bool = False
@@ -77,6 +79,10 @@ class ModelSpec(BaseModel):
     # kind == "adapter": prefetch script (in adapters/) executed inside the backend env
     adapter: str | None = None
     adapter_args: dict = Field(default_factory=dict)
+    # kind == "url": one file from a project's own release page, checked against its SHA-256
+    url: str | None = None
+    filename: str | None = None
+    sha256: str | None = None
 
 
 class Upstream(BaseModel):
@@ -125,6 +131,10 @@ class BackendManifest(BaseModel):
     approx_install_gb: float = 0
     needs_cuda_toolkit: bool = False
     external: bool = False          # not installed by us (LichtFeld Studio)
+    # Another engine this one builds on: its environment is a thin layer over the base's packages, so
+    # nothing big is downloaded or compiled twice (Pixal3D over TRELLIS.2). Same Python version; list
+    # every package this engine adds and install them with no_deps.
+    base: str | None = None
     steps: list[Step] = Field(default_factory=list)
     models: list[ModelSpec] = Field(default_factory=list)
     verify: str | None = None
@@ -135,7 +145,11 @@ class BackendManifest(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
     def fingerprint(self, extra: dict | None = None) -> str:
-        payload = {"python": self.python, "steps": [s.model_dump() for s in self.steps], "extra": extra or {}}
+        # fields added after 2.0 count only when a recipe uses them, so installed engines stay up to date
+        steps = [{k: v for k, v in s.model_dump().items() if k != "optional" or v} for s in self.steps]
+        payload = {"python": self.python, "steps": steps, "extra": extra or {}}
+        if self.base:
+            payload["base"] = self.base
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
     def model(self, model_id: str) -> ModelSpec:

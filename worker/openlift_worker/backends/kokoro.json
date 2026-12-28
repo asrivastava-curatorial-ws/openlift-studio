@@ -13,8 +13,28 @@
   "recommended_ram_gb": 8,
   "licence_class": "foss",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.2. Run end to end in OpenLift's test environment (CPU, Linux) with the real Kokoro model: English and Hindi narration with captions, and an exhibit's texts spoken for the Exhibit packager. Not yet run on your PC."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "English narration on the CPU",
+        "seconds": 5,
+        "pipelines": [
+          "text_to_speech"
+        ]
+      },
+      {
+        "what": "Hindi narration on the CPU",
+        "seconds": 4,
+        "pipelines": [
+          "text_to_speech"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

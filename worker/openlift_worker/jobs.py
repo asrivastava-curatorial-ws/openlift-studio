@@ -39,7 +39,9 @@ class StepSpec:
     params: dict = field(default_factory=dict)
     weight: float = 1.0
     internal: str | None = None          # "install_env" | "download_model"
-    models: list[str] = field(default_factory=list)   # model ids of `backend` this step needs
+    # model ids of `backend` this step needs; "a|b|c" means any one of them (the first that is downloaded)
+    models: list[str] = field(default_factory=list)
+    optional: list[str] = field(default_factory=list)  # used when downloaded, never asked for
 
 
 @dataclass
@@ -59,11 +61,12 @@ class StepState:
     ended: float | None = None
     metrics: dict = field(default_factory=dict)
     error: str | None = None
+    optional: list[str] = field(default_factory=list)
 
     @classmethod
     def from_spec(cls, s: StepSpec) -> "StepState":
         return cls(id=s.id, title=s.title, backend=s.backend, adapter=s.adapter, params=dict(s.params),
-                   weight=s.weight, internal=s.internal, models=list(s.models))
+                   weight=s.weight, internal=s.internal, models=list(s.models), optional=list(s.optional))
 
 
 @dataclass
@@ -232,6 +235,10 @@ class Engine:
         self._check_open()
         m = self.manifests[backend_id]
         specs: list[StepSpec] = []
+        base = self.manifests.get(m.base) if m.base else None
+        if env and base is not None and not self.envs.is_ready(base):  # e.g. Pixal3D builds on TRELLIS.2
+            specs.append(StepSpec(id="base-env", title=f"Install {base.title}", backend=base.id, internal="install_env",
+                                  weight=max(1.0, base.approx_install_gb)))
         if env and not m.external:
             specs.append(StepSpec(id="env", title=f"Install {m.title}", backend=m.id, internal="install_env",
                                   weight=max(1.0, m.approx_install_gb)))
@@ -281,20 +288,38 @@ class Engine:
 
     def missing_requirements(self, pipeline_id: str, inputs: dict, params: dict) -> list[dict]:
         p = self.pipelines[pipeline_id]
-        out = []
-        for backend_id, model_ids in p.requirements(inputs, p.resolve_params(params)):
+        return self.missing(p.requirements(inputs, p.resolve_params(params)))
+
+    def missing(self, requirements: list[tuple[str, list[str]]]) -> list[dict]:
+        """What still has to be installed or downloaded for [(engine, [models])]."""
+        out: list[dict] = []
+        seen: set = set()
+        for backend_id, model_ids in requirements:
             m = self.manifests[backend_id]
             st = self.envs.status(m)
             if st["state"] not in ("installed", "ready"):
                 state = "needs an update" if st["state"] == "outdated" else st["state"].replace("_", " ")
                 label = f"{m.title} ({'set its path in Settings' if m.external else state})"
-                out.append({"backend": backend_id, "model": None, "state": st["state"], "label": label})
+                if (backend_id, None) not in seen:
+                    out.append({"backend": backend_id, "model": None, "state": st["state"], "label": label})
+                seen.add((backend_id, None))
             for mid in model_ids:
-                spec = m.model(mid)
-                if self.models.status(m, spec)["state"] != "ready":
-                    out.append({"backend": backend_id, "model": mid, "state": "missing",
-                                "label": f"{spec.title} (not downloaded)"})
+                choices = mid.split("|")
+                if self.pick_model(m, mid) is None:
+                    spec = m.model(choices[0])
+                    label = f"{spec.title} (not downloaded)" if len(choices) == 1 else \
+                        f"{m.title}: download a model, e.g. {spec.title}"
+                    if (backend_id, choices[0]) not in seen:
+                        out.append({"backend": backend_id, "model": choices[0], "state": "missing", "label": label})
+                    seen.add((backend_id, choices[0]))
         return out
+
+    def pick_model(self, m: BackendManifest, mid: str) -> str | None:
+        """The model to use for a requirement: the id itself, or for "a|b|c" the first that is downloaded."""
+        for one in mid.split("|"):
+            if self.models.status(m, m.model(one))["state"] == "ready":
+                return one
+        return None
 
     # ------------------------------------------------------------ control
     def cancel(self, job_id: str) -> Job:
@@ -609,17 +634,24 @@ class Engine:
             if not self.envs.is_ready(backend_for_env):
                 raise StepError("Install the Camera solver (sfm) environment first; it runs the LichtFeld driver.")
         model_paths = {}
+        used = []
         for mid in step.models:
-            spec = m.model(mid)
-            if self.models.status(m, spec)["state"] != "ready":
-                raise StepError(f"Model not downloaded: {spec.title}. Open Engines → {m.title}.")
+            pick = self.pick_model(m, mid)
+            if pick is None:
+                raise StepError(f"Model not downloaded: {m.model(mid.split('|')[0]).title}. Open Engines → {m.title}.")
+            used.append(pick)
+        used += [mid for mid in step.optional if mid not in used and self.pick_model(m, mid)]
+        for mid in used:
             model_paths[mid] = self.models.snapshot_path(m.id, mid)
+        step.models = used  # what was really used, for the provenance record
         step_dir = Path(job.job_dir) / "steps" / step.id
         step_dir.mkdir(parents=True, exist_ok=True)
         s = self.store.settings
+        # what the prompt enhancer wrote takes the place of the user's own values in the steps after it
+        better = (job.outputs.get("enhanced") or {}).get("fields") or {} if step.adapter != "enhance_prompt" else {}
         spec = {
             "job_id": job.id, "step_id": step.id, "job_dir": job.job_dir, "step_dir": str(step_dir),
-            "inputs": job.inputs, "params": {**job.params, **step.params}, "outputs": dict(job.outputs),
+            "inputs": job.inputs, "params": {**job.params, **better, **step.params}, "outputs": dict(job.outputs),
             "models": model_paths, "backend_src": str(self.paths.backend_src(m.id)),
             "settings": {"lichtfeld_path": s.lichtfeld_path, "gpu_index": s.gpu_index},
             "paths": {"models": str(self.paths.models), "hf_cache": str(self.paths.hf_hub_cache),

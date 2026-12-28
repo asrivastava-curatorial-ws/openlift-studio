@@ -5,14 +5,16 @@ import { refreshVoices, setState, toast, useStore } from "../store";
 import { EXT, inputKind } from "./common";
 import { FsBrowser } from "./FsBrowser";
 import { Icon } from "./Icon";
+import { MaskPainter } from "./MaskPainter";
 
 export function visible(param: Json, values: Json) {
   if (!param.visible_if) return true;
   return Object.entries(param.visible_if).every(([k, allowed]) => (allowed as any[]).includes(values[k]));
 }
 
-export function InputField({ spec, value, onChange }: { spec: Json; value: any; onChange: (v: any) => void }) {
+export function InputField({ spec, value, onChange, over, labels }: { spec: Json; value: any; onChange: (v: any) => void; over?: string; labels?: string[] }) {
   const [browser, setBrowser] = useState<null | { directory: boolean }>(null);
+  const [painting, setPainting] = useState(false);
   const items: string[] = Array.isArray(value) ? value : value ? [value] : [];
   const exts: string[] = spec.kinds.includes("any") ? [] : Array.from(new Set<string>(spec.kinds.flatMap((k: string) => EXT[k] || [])));
   const allowFolder = spec.kinds.includes("folder");
@@ -26,26 +28,37 @@ export function InputField({ spec, value, onChange }: { spec: Json; value: any; 
     else add(native);
   };
   const remove = (p: string) => onChange(spec.multiple ? items.filter((x) => x !== p) : null);
+  const earlier = (k: number) => onChange([...items.slice(0, k - 1), items[k], items[k - 1], ...items.slice(k + 1)]);
+  const ordered = !!labels?.length && items.length > 1;
   const images = items.filter((p) => inputKind(p) === "image");
   const video = items.find((p) => inputKind(p) === "video");
   return (
     <div class="field">
       <label>{spec.label}{spec.required && <span class="muted">*</span>}</label>
       {spec.help && <div class="help">{spec.help}</div>}
+      {spec.paint && (
+        <div class="row" style={{ marginBottom: 6 }}>
+          <button class="btn small blue" disabled={!over} title={over ? "" : "Add the picture first"} onClick={() => setPainting(true)}>
+            <Icon name="brush" size={13} /> {items.length ? "Change what is painted" : "Paint the part"}</button>
+        </div>
+      )}
       {images.length > 0 && (
         <div class={`previews ${images.length === 1 ? "single" : ""}`}>
-          {images.slice(0, 12).map((p) => <img key={p} src={fileUrl(p)} alt="" title={p} loading="lazy" />)}
+          {images.slice(0, 12).map((p, k) => ordered
+            ? <figure key={p}><img src={fileUrl(p)} alt="" title={p} loading="lazy" /><figcaption>{labels![k] || "not used"}</figcaption></figure>
+            : <img key={p} src={fileUrl(p)} alt="" title={p} loading="lazy" />)}
           {images.length > 12 && <div class="more">+{images.length - 12}</div>}
         </div>
       )}
       {video && <video class="preview-video" src={fileUrl(video)} controls muted preload="metadata" />}
       <div class="files">
-        {items.map((p) => (
+        {items.map((p, k) => (
           <div key={p} class="file-chip"><Icon name="file" size={13} /><span title={p}>{"\u200E" + p + "\u200E"}</span>
+            {ordered && k > 0 && <button class="btn ghost small" title="Move earlier" aria-label="Move earlier" onClick={() => earlier(k)}>↑</button>}
             <button class="btn ghost small" title="Remove" onClick={() => remove(p)}><Icon name="x" size={12} /></button></div>
         ))}
       </div>
-      {(spec.multiple || !items.length) && (
+      {(spec.multiple || !items.length) && !spec.paint && (
         <div class="drop-hint">
           <Icon name="upload" size={16} />
           <span>Drop {spec.kinds.filter((k: string) => k !== "folder").join(" / ")} files here, or</span>
@@ -55,6 +68,8 @@ export function InputField({ spec, value, onChange }: { spec: Json; value: any; 
           </div>
         </div>
       )}
+      {spec.paint && !items.length && <a href="#" class="small" onClick={(e) => { e.preventDefault(); choose(false); }}>or choose a picture where the part is white</a>}
+      {painting && over && <MaskPainter image={over} mask={items[0]} onDone={(path) => { setPainting(false); if (path) onChange(path); }} />}
       {browser && (
         <FsBrowser multiple={spec.multiple} directory={browser.directory} kinds={spec.kinds}
           onDone={(paths) => { setBrowser(null); add(paths); }} />

@@ -12,17 +12,19 @@ Spec params (see the text_to_song and song_edit pipelines):
   language          ISO 639-1 code, or "auto"
   duration          seconds, 0 = automatic
   variants          songs per run
-  model             turbo | xl-turbo
+  model             auto (the best one downloaded) | turbo | xl-turbo | xl-sft
   format            wav | flac | mp3
   bpm, key, time_signature, seed (-1 = random), fade_in, fade_out, timings, creativity
-  planner           auto (the 1.7B planner that comes with the weights) | small (0.6B) | off
+  planner           auto (the 1.7B planner that comes with the weights) | large (4B) | small (0.6B) | off
+  inputs.reference  a track whose sound and style guide the new song (text2music)
   strength          cover: 0–1, how closely the new version follows the original
   start, end        repaint: the section to redo, in seconds
   extend_seconds, extend_at   extend: how much music to add, at the end or the start
   style_strength    0–1, how strongly a house style (inputs.style, or the previous step's output named
                     by style_output) is applied; a style uses the standard model without INT8
 
-Writes songs/<name>-<n>.<ext> with, beside each song, <name>-<n>.lrc (lyric timings), <name>-<n>.json
+Several versions are ranked by how clearly their words are sung (ACE-Step's own lyric alignment score), best
+first. Writes songs/<name>-<n>.<ext> with, beside each song, <name>-<n>.lrc (lyric timings), <name>-<n>.json
 (everything needed to make it again, in the sidecar format ACE-Step's repaint cache reads) and
 <name>-<n>.repaint_latents.npy (so a later repaint starts from the exact song, not a re-encoding).
 """
@@ -41,12 +43,15 @@ from pathlib import Path
 import _ol
 
 UPSTREAM = "ACE-Step 1.5 (2e59c9d)"
-DIT = {"turbo": "acestep-v15-turbo", "xl-turbo": "acestep-v15-xl-turbo"}
-MODEL_IDS = {"main": "acestep-main", "lm-0.6b": "acestep-lm-0.6b", "xl-turbo": "acestep-xl-turbo"}
+DIT = {"turbo": "acestep-v15-turbo", "xl-turbo": "acestep-v15-xl-turbo", "xl-sft": "acestep-v15-xl-sft"}
+MODEL_IDS = {"main": "acestep-main", "xl-turbo": "acestep-xl-turbo", "xl-sft": "acestep-xl-sft"}
+BEST_FIRST = ("xl-sft", "xl-turbo", "turbo")
 # where each downloaded repository goes inside ACE-Step's checkpoints folder ("" = its root)
-LAYOUT = {"acestep-main": "", "acestep-lm-0.6b": "acestep-5Hz-lm-0.6B", "acestep-xl-turbo": "acestep-v15-xl-turbo"}
+LAYOUT = {"acestep-main": "", "acestep-lm-0.6b": "acestep-5Hz-lm-0.6B", "acestep-lm-4b": "acestep-5Hz-lm-4B",
+          "acestep-xl-turbo": "acestep-v15-xl-turbo", "acestep-xl-sft": "acestep-v15-xl-sft"}
 WEIGHTS = (".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".npz", ".npy", ".onnx", ".gguf")
 TURBO_STEPS, TURBO_SHIFT = 8, 3.0     # ACE-Step's guidance for turbo models: 8 steps, shift 3.0
+SFT_STEPS, SFT_GUIDANCE = 50, 7.0     # and for SFT models: 50 steps, classifier-free guidance 7
 
 
 # ----------------------------------------------------------------------------- checkpoints folder
@@ -193,19 +198,29 @@ class Progress:
 def main() -> None:
     spec = _ol.load_spec()
     p = spec.params
+    if p.get("film_music"):                      # the music of ‘Story → Film’: described by its storyboard, as long as the film
+        import _film
+        story = _film.load(spec)
+        about = story["music"] or "Gentle background music with acoustic instruments, unobtrusive and warm"
+        p = {**p, "prompt": about.rstrip(".") + ". Instrumental, no voice.", "lyrics": "",
+             "duration": min(240.0, sum(s["seconds"] for s in story["shots"]) + 8)}
     task = p.get("task", "text2music")
     mode = p.get("mode", "lyrics") if task == "text2music" else "edit"
     model = p.get("model", "turbo")
     models = spec.get("models") or {}
     if not models.get(MODEL_IDS["main"]):
         _ol.fail("ACE-Step's weights are not downloaded: open Engines → ACE-Step and download them.")
+    if model == "auto":
+        model = next(m for m in BEST_FIRST if m == "turbo" or models.get(MODEL_IDS[m]))
     style_adapter, style = find_style(spec)
     if style_adapter is not None and model != "turbo":
         _ol.warn("A house style is learned on the standard model: using the standard model for this song.")
         model = "turbo"
-    if model == "xl-turbo" and not models.get(MODEL_IDS["xl-turbo"]):
-        _ol.fail("The XL model is not downloaded: open Engines → ACE-Step and download ‘XL turbo DiT’, "
+    if model != "turbo" and not models.get(MODEL_IDS[model]):
+        _ol.fail(f"This XL model is not downloaded: open Engines → ACE-Step and download ‘{model.replace('xl-', 'XL ')} DiT’, "
                  "or choose the standard model.")
+    steps = SFT_STEPS if model == "xl-sft" else TURBO_STEPS
+    guidance = SFT_GUIDANCE if model == "xl-sft" else 1.0
 
     root = Path((spec.get("paths") or {}).get("models") or os.environ.get("OPENLIFT_MODELS") or spec.job_dir) / "acestep"
     _ol.progress(0.01, "Preparing ACE-Step's model folder")
@@ -233,10 +248,13 @@ def main() -> None:
     vram = float(gc.gpu_memory_gb or 0)
     if vram <= 0:
         _ol.fail("ACE-Step needs an NVIDIA GPU with CUDA; none was found.")
-    xl = model == "xl-turbo"
+    xl = model.startswith("xl")
+    choice = str(p.get("planner", "auto"))
+    big_planner = choice == "large" and bool(models.get("acestep-lm-4b")) and task == "text2music"
     offload = bool(gc.offload_to_cpu_default) or (xl and vram < 20)
-    offload_dit = bool(gc.offload_dit_to_cpu_default)
-    quant = "int8_weight_only" if ((xl and vram < 16) or vram <= 6) and style_adapter is None else None
+    # the 4B planner and the song model do not fit a 16 GB card together: the song model waits in RAM
+    offload_dit = bool(gc.offload_dit_to_cpu_default) or (big_planner and vram < 22)
+    quant = "int8_weight_only" if ((xl and vram < 20) or vram <= 6) and style_adapter is None else None
     _ol.log(f"GPU: {vram:.1f} GB, ACE-Step tier {gc.tier}; model {config_path}; offload to RAM: "
             f"{'song model too' if offload_dit else 'yes' if offload else 'no'}; INT8: {'yes' if quant else 'no'}")
 
@@ -289,13 +307,19 @@ def main() -> None:
     # 2. the planner language model (lyrics in ‘describe’ mode; tempo, key and structure) ----------------
     llm = LLMHandler()
     planner = ""
-    choice = str(p.get("planner", "auto"))
     wants_planner = task == "text2music" and choice != "off"
     if wants_planner and gc.init_lm_default:
-        disk = [m for m in llm.get_available_5hz_lm_models() if is_lm_model_size_allowed(m, gc.available_lm_models)]
+        found = llm.get_available_5hz_lm_models()
+        disk = [m for m in found if is_lm_model_size_allowed(m, gc.available_lm_models) and "4B" not in m]
         if choice == "small":
             disk = [m for m in disk if "0.6B" in m]
-        lm_name = find_best_lm_model_on_disk(gc.recommended_lm_model, disk) if disk else None
+        elif big_planner:
+            disk = [m for m in found if "4B" in m] or disk
+        elif choice == "large":
+            _ol.warn("The 4B planner is not downloaded (Engines → ACE-Step → Planner 4B); using the standard one.")
+        lm_name = None
+        if disk:
+            lm_name = disk[0] if "4B" in disk[0] else find_best_lm_model_on_disk(gc.recommended_lm_model, disk)
         if lm_name:
             _ol.progress(0.12, f"Loading the planner ({lm_name.split('-')[-1]})")
             backend = resolve_lm_backend(gc.recommended_backend, gc)
@@ -361,9 +385,13 @@ def main() -> None:
 
     gp = {"task_type": "text2music", "caption": caption[:512], "lyrics": lyrics[:4096], "instrumental": instrumental,
           "vocal_language": language, "bpm": bpm, "keyscale": key, "timesignature": ts,
-          "duration": duration if duration > 0 else -1.0, "inference_steps": TURBO_STEPS, "shift": TURBO_SHIFT,
-          "thinking": use_lm, "lm_temperature": float(p.get("creativity", 0.85)),
+          "duration": duration if duration > 0 else -1.0, "inference_steps": steps, "shift": TURBO_SHIFT,
+          "guidance_scale": guidance, "thinking": use_lm, "lm_temperature": float(p.get("creativity", 0.85)),
           "fade_in_duration": float(p.get("fade_in") or 0), "fade_out_duration": float(p.get("fade_out") or 0)}
+    reference = spec.input_list("reference")[0] if task == "text2music" and spec.inputs.get("reference") else None
+    if reference is not None:
+        gp["reference_audio"] = str(reference)
+        _ol.log(f"Guided by the sound of {reference.name}")
     if task == "cover":
         gp.update(task_type="cover", src_audio=str(src_audio), duration=-1.0,
                   audio_cover_strength=float(p.get("strength", 0.8)))
@@ -382,38 +410,71 @@ def main() -> None:
                   chunk_mask_mode="explicit", duration=-1.0)
         _ol.log(f"{'Redoing' if task == 'repaint' else 'Adding'} {start:.1f}–{end:.1f} s of {src_audio.name} ({mmss(src_len)})")
     seed = int(p.get("seed", -1))
-    gp["seed"] = seed
-    params = GenerationParams(**known_fields(GenerationParams, gp))
     fmt = p.get("format", "wav")
-    config = GenerationConfig(**known_fields(GenerationConfig, {
-        "batch_size": variants, "use_random_seed": seed < 0, "seeds": [seed + i for i in range(variants)] if seed >= 0 else None,
-        "audio_format": fmt, "mp3_bitrate": "320k"}))
+    # XL SFT on smaller cards: one version at a time (its guidance doubles the work held in memory)
+    rounds = [[i] for i in range(variants)] if model == "xl-sft" and vram < 24 else [list(range(variants))]
 
     # 4. make it -----------------------------------------------------------------------------------------
     raw = spec.step_dir / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-    result = generate_music(dit, llm, params, config, save_dir=str(raw), progress=Progress(0.25, 0.93))
-    if not getattr(result, "success", False):
-        _ol.fail("ACE-Step could not make the song: " + str(result.error or result.status_message or "no result")[:500])
-    audios = list(result.audios or [])
-    if not audios:
+    made: list[dict] = []        # {"audio", "tensors", "lm_meta", "time"} for each version
+    for r, idx in enumerate(rounds):
+        gp["seed"] = seed + idx[0] if seed >= 0 else -1
+        params = GenerationParams(**known_fields(GenerationParams, gp))
+        config = GenerationConfig(**known_fields(GenerationConfig, {
+            "batch_size": len(idx), "use_random_seed": seed < 0, "seeds": [seed + i for i in idx] if seed >= 0 else None,
+            "audio_format": fmt, "mp3_bitrate": "320k"}))
+        lo, hi = 0.25 + 0.63 * r / len(rounds), 0.25 + 0.63 * (r + 1) / len(rounds)
+        if len(rounds) > 1:
+            _ol.progress(lo, f"Making version {r + 1} of {len(rounds)}")
+        result = generate_music(dit, llm, params, config, save_dir=str(raw), progress=Progress(lo, hi))
+        if not getattr(result, "success", False):
+            if made:             # keep the versions that worked
+                _ol.warn(f"Version {r + 1} could not be made: {str(result.error or result.status_message)[:200]}")
+                break
+            _ol.fail("ACE-Step could not make the song: " + str(result.error or result.status_message or "no result")[:500])
+        extra = result.extra_outputs or {}
+        kept = [extra.get(k) for k in ("pred_latents", "encoder_hidden_states", "encoder_attention_mask",
+                                       "context_latents", "lyric_token_idss")]
+        for i, a in enumerate(result.audios or []):
+            made.append({"audio": a, "tensors": [t[i:i + 1] if t is not None else None for t in kept],
+                         "lm_meta": extra.get("lm_metadata") or {},
+                         "time": float((extra.get("time_costs") or {}).get("pipeline_total_time") or 0) if i == 0 else 0.0})
+    if not made:
         _ol.fail("ACE-Step returned no audio.")
-    extra = result.extra_outputs or {}
-    lm_meta = extra.get("lm_metadata") or {}
-    _ol.log(f"Made {len(audios)} version(s) in {time.time() - t0:.0f}s")
+    _ol.log(f"Made {len(made)} version(s) in {time.time() - t0:.0f}s")
+
+    # which one sings its words most clearly: ACE-Step's own alignment score between lyrics and audio
+    sings = bool(lyrics) and not instrumental
+    aligned = sings and all(t is not None for m in made for t in m["tensors"])
+    lang_for_timing = language if language != "unknown" else "en"
+    if aligned and len(made) > 1:
+        _ol.progress(0.9, "Listening for the clearest version")
+        for m in made:
+            t = m["tensors"]
+            try:
+                res = dit.get_lyric_score(pred_latent=t[0], encoder_hidden_states=t[1], encoder_attention_mask=t[2],
+                                          context_latents=t[3], lyric_token_ids=t[4], vocal_language=lang_for_timing,
+                                          inference_steps=steps, seed=42)
+                if res.get("success"):
+                    m["score"] = float(res.get("dit_score") or 0.0)
+            except Exception as e:  # noqa: BLE001 - ranking is a bonus
+                _ol.log(f"(could not score a version: {e})")
+        if all("score" in m for m in made):
+            made.sort(key=lambda m: -m["score"])
 
     # 5. keep it: songs, lyric timings, sidecars ---------------------------------------------------------
     od = spec.out_dir("songs")
-    base = slug(caption if task == "text2music" else f"{src_audio.stem}-{task}")
+    enhanced = spec.outputs.get("enhanced") or {}
+    base = slug(str(enhanced.get("request") or caption) if task == "text2music" else f"{src_audio.stem}-{task}")
     ext = "wav" if fmt == "wav32" else fmt
-    tensors = [extra.get(k) for k in ("pred_latents", "encoder_hidden_states", "encoder_attention_mask",
-                                      "context_latents", "lyric_token_idss")]
-    timings = bool(p.get("timings", True)) and not instrumental and lyrics and all(t is not None for t in tensors)
-    if bool(p.get("timings", True)) and not instrumental and lyrics and not timings:
+    timings = bool(p.get("timings", True)) and aligned
+    if bool(p.get("timings", True)) and sings and not timings:
         _ol.warn("Lyric timings were not made: ACE-Step kept no alignment data (its save-memory mode).")
     paths: list[str] = []
-    for i, a in enumerate(audios):
+    for i, m in enumerate(made):
+        a, tensors, lm_meta = m["audio"], m["tensors"], m["lm_meta"]
         n = i + 1
         dst = od / f"{base}-{n}.{ext}"
         k = 2
@@ -436,11 +497,17 @@ def main() -> None:
             "task": task, "caption": caption, "lyrics": lyrics, "instrumental": instrumental,
             "vocal_language": language, "bpm": lm_meta.get("bpm") or bpm, "keyscale": lm_meta.get("keyscale") or key,
             "timesignature": lm_meta.get("timesignature") or ts, "duration": round(seconds, 2),
-            "seed": ap.get("seed"), "inference_steps": TURBO_STEPS, "shift": TURBO_SHIFT,
+            "seed": ap.get("seed"), "inference_steps": steps, "shift": TURBO_SHIFT, "guidance_scale": guidance,
             "source": src_audio.name if src_audio else None,
             "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
             "licence": "Made with ACE-Step 1.5 (MIT). Its model card allows commercial use of generated music.",
         }
+        if "score" in m:
+            meta["lyrics_score"] = round(m["score"], 3)
+        if reference is not None:
+            meta["reference"] = reference.name
+        if enhanced:
+            meta.update(request=enhanced.get("request"), written_by=enhanced.get("model"))
         if style_adapter is not None:
             meta["house_style"] = {"name": style.get("name") or style_adapter.parent.name,
                                    "trigger": trigger, "strength": style_scale}
@@ -451,21 +518,19 @@ def main() -> None:
         if tensors[0] is not None:
             try:
                 import numpy as np
-                lat = to_numpy(tensors[0])[i]
+                lat = to_numpy(tensors[0])[0]
                 if getattr(lat, "ndim", 0) == 2:
                     np.save(dst.with_suffix(".repaint_latents.npy"), lat.astype("float32"))
                     meta["repaint_source_latents_file"] = dst.with_suffix(".repaint_latents.npy").name
             except Exception as e:  # noqa: BLE001
                 _ol.warn(f"Could not keep the song's latents for later repaints: {e}")
         if timings:
-            _ol.progress(0.94 + 0.05 * i / len(audios), f"Timing the lyrics of version {n}")
+            _ol.progress(0.94 + 0.05 * i / len(made), f"Timing the lyrics of version {n}")
             try:
                 res = dit.get_lyric_timestamp(
-                    pred_latent=tensors[0][i:i + 1], encoder_hidden_states=tensors[1][i:i + 1],
-                    encoder_attention_mask=tensors[2][i:i + 1], context_latents=tensors[3][i:i + 1],
-                    lyric_token_ids=tensors[4][i:i + 1], total_duration_seconds=float(seconds),
-                    vocal_language=language if language != "unknown" else "en",
-                    inference_steps=TURBO_STEPS, seed=42)
+                    pred_latent=tensors[0], encoder_hidden_states=tensors[1], encoder_attention_mask=tensors[2],
+                    context_latents=tensors[3], lyric_token_ids=tensors[4], total_duration_seconds=float(seconds),
+                    vocal_language=lang_for_timing, inference_steps=steps, seed=42)
                 if res.get("success") and res.get("lrc_text"):
                     dst.with_suffix(".lrc").write_text(res["lrc_text"].strip() + "\n", encoding="utf-8")
                     meta["lyrics_timings"] = dst.with_suffix(".lrc").name
@@ -474,8 +539,9 @@ def main() -> None:
             except Exception as e:  # noqa: BLE001
                 _ol.warn(f"Version {n}: lyric timings failed ({e}).")
         dst.with_suffix(".json").write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+        clearest = f" · clearest words ({m['score']:.0%})" if i == 0 and "score" in m and len(made) > 1 else ""
         label = {"text2music": "Song", "cover": "New version", "repaint": "Redone", "extend": "Extended"}[task]
-        _ol.artifact("audio", dst, f"{label} {n} · {mmss(seconds)} · seed {meta['seed']}")
+        _ol.artifact("audio", dst, f"{label} {n} · {mmss(seconds)}{clearest} · seed {meta['seed']}")
         paths.append(str(dst))
         if i == 0:
             _ol.metric("length", mmss(seconds))
@@ -490,10 +556,12 @@ def main() -> None:
         _ol.output("lyrics_path", str(txt))
     _ol.metric("versions", len(paths))
     _ol.metric("model", config_path + (f", planner {planner}" if planner else ""))
-    total = (extra.get("time_costs") or {}).get("pipeline_total_time")
+    total = sum(m["time"] for m in made)
     if total:
-        _ol.metric("generation", f"{float(total):.0f} s")
+        _ol.metric("generation", f"{total:.0f} s")
     _ol.output("song_path", paths[0])
+    if p.get("film_music"):
+        _ol.output("film_music", paths[0])
     _ol.output("song_paths", paths)
     shutil.rmtree(raw, ignore_errors=True)
     _ol.progress(1.0, f"{len(paths)} version(s), {mmss(audio_seconds(Path(paths[0])) or 0)} each")

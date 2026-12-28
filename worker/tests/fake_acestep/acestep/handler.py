@@ -52,3 +52,12 @@ class AceStepHandler:
              vocal_language=vocal_language, inference_steps=inference_steps)
         return {"success": True, "lrc_text": "[00:00.50]Twinkle above the hills\n[00:01.60]Sleep now, little one\n",
                 "error": None}
+
+    # lyric_score.LyricScoreMixin.get_lyric_score: same signature and result
+    def get_lyric_score(self, pred_latent, encoder_hidden_states, encoder_attention_mask, context_latents, lyric_token_ids,
+                        vocal_language="en", inference_steps=8, seed=42, custom_layers_config=None):
+        assert pred_latent.shape[0] == 1 and lyric_token_ids.shape[0] == 1
+        self._scored = getattr(self, "_scored", 0) + 1
+        scores = [float(x) for x in os.environ.get("FAKE_ACESTEP_SCORES", "0.5").split(",")]
+        _log("get_lyric_score", n=self._scored, inference_steps=inference_steps, vocal_language=vocal_language)
+        return {"lm_score": 0.1, "dit_score": scores[(self._scored - 1) % len(scores)], "success": True, "error": None}

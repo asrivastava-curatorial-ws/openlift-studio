@@ -67,7 +67,7 @@ def main() -> int:
         return page.locator(f"{scope} .field").filter(has=page.locator("label", has_text=re.compile("^" + re.escape(label))))
 
     def add_input(page, path):
-        page.evaluate("(p) => window.dispatchEvent(new CustomEvent('openlift-drop', {detail: [p], cancelable: true}))", str(path))
+        page.wait_for_function("p => !window.dispatchEvent(new CustomEvent('openlift-drop', {detail: [p], cancelable: true}))", arg=str(path))
         page.wait_for_timeout(400)
 
     with sync_playwright() as pw:
@@ -84,7 +84,7 @@ def main() -> int:
         tabs = page.locator(".subbar .seg-item").all_inner_texts()
         check("Exhibits & Archive workspace has its four tools", len(tabs) == 4, " | ".join(t.strip() for t in tabs))
         page.locator(".sidebar .nav", has_text="Graphics").click()
-        check("Graphics workspace has Text → SVG and Image → SVG", page.locator(".subbar .seg-item").count() == 2)
+        check("Graphics workspace has its three tools", page.locator(".subbar .seg-item").count() == 3)
 
         # ---- scan optimiser
         tool(page, "Exhibits & Archive", "Scan optimiser")

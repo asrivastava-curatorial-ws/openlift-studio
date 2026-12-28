@@ -16,8 +16,35 @@
   "recommended_ram_gb": 8,
   "licence_class": "foss",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.2. Every tool here was run end to end in OpenLift's test environment (CPU, Linux): kiosk finishing checked with ffmpeg's EBU R128 meter, the music dip under a voice measured at 12 dB, lyric videos and burned-in captions in English, Hindi and Kannada. Not yet run on your PC."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-21",
+    "runs": [
+      {
+        "what": "Kiosk audio at −16 LUFS",
+        "seconds": 3,
+        "pipelines": [
+          "audio_finish"
+        ]
+      },
+      {
+        "what": "Music under a narration, onto a video",
+        "seconds": 2,
+        "pipelines": [
+          "audio_mix"
+        ]
+      },
+      {
+        "what": "Lyric video in 1080p",
+        "seconds": 13,
+        "pipelines": [
+          "lyric_video"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

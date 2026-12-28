@@ -82,6 +82,8 @@ class Settings(BaseModel):
     # Folder for tool environments, weights, caches and results; "" = the data folder.
     # Changed only through the storage move (it has to move what is already there).
     storage_dir: str = ""
+    # Tools for which "Improve my prompt first, every time I start" was ticked. Empty = never unless asked.
+    improve: list[str] = Field(default_factory=list)
     # Per-model download sources, keyed "<tool>/<model>" (Engines → link button next to a weight file).
     model_sources: dict[str, ModelSource] = Field(default_factory=dict)
 

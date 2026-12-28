@@ -1,0 +1,629 @@
+{
+  "id": "diffusion",
+  "title": "Image and video studio (Diffusers)",
+  "summary": "Pictures from words, edits by instruction, filling, extending, cutting out and enlarging; short videos from words or a picture; 360° pictures. Open models from Black Forest Labs, Alibaba, Tencent, FastVideo, ByteDance and others, run with Hugging Face Diffusers. Download only the models you want.",
+  "category": "image",
+  "capabilities": [
+    "text-to-image",
+    "image-editing",
+    "inpainting",
+    "background-removal",
+    "image-upscaling",
+    "text-to-video",
+    "image-to-video",
+    "video-upscaling",
+    "panorama"
+  ],
+  "compute": [
+    "cuda"
+  ],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "offload_min_vram_gb": 8,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.7. The program runs here with the real libraries and tiny stand-in models; cutting out, removing and enlarging were run with the real weights on a CPU. Run scripts/gpu_smoke_test.sh image and video to test it on your PC."
+  },
+  "upstream": [
+    {
+      "name": "Diffusers (Hugging Face)",
+      "url": "https://github.com/huggingface/diffusers",
+      "version": "0.43.0",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "FLUX.2 klein 4B (Black Forest Labs)",
+      "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B",
+      "version": "e7b7dc2",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Z-Image-Turbo (Alibaba Tongyi)",
+      "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo",
+      "version": "f332072",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Qwen-Image 2512 and Edit 2511 (Alibaba Qwen), GGUF by Unsloth",
+      "url": "https://huggingface.co/Qwen/Qwen-Image-2512",
+      "version": "Q4_K_M",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Qwen-Image Lightning LoRAs (LightX2V)",
+      "url": "https://huggingface.co/lightx2v/Qwen-Image-2512-Lightning",
+      "version": "V1.0, 4 steps",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Qwen 360 Diffusion LoRA (ProGamerGov)",
+      "url": "https://huggingface.co/ProGamerGov/qwen-360-diffusion",
+      "version": "2512 v2",
+      "license": "MIT"
+    },
+    {
+      "name": "FastWan 2.2 TI2V 5B (FastVideo)",
+      "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+      "version": "3e18704",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Wan 2.2 TI2V 5B (Alibaba Wan)",
+      "url": "https://huggingface.co/Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "version": "b8fff73",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "HunyuanVideo 1.5 (Tencent)",
+      "url": "https://huggingface.co/hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_distilled",
+      "version": "854c04a",
+      "license": "Tencent Hunyuan Community Licence"
+    },
+    {
+      "name": "SeedVR2 (ByteDance), command line by numz and AInVFX",
+      "url": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler",
+      "version": "f736211",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "BiRefNet",
+      "url": "https://github.com/ZhengPeng7/BiRefNet",
+      "version": "0dcc783",
+      "license": "MIT"
+    },
+    {
+      "name": "LaMa (Samsung AI), TorchScript by Sanster",
+      "url": "https://github.com/advimman/lama",
+      "version": "big-lama",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Real-ESRGAN",
+      "url": "https://github.com/xinntao/Real-ESRGAN",
+      "version": "x4plus, x4plus anime 6B, general x4v3",
+      "license": "BSD-3-Clause"
+    },
+    {
+      "name": "Spandrel",
+      "url": "https://github.com/chaiNNer-org/spandrel",
+      "version": "0.4.2",
+      "license": "MIT"
+    },
+    {
+      "name": "Grounding DINO (IDEA Research)",
+      "url": "https://huggingface.co/IDEA-Research/grounding-dino-tiny",
+      "version": "tiny",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "SAM 2.1 (Meta)",
+      "url": "https://huggingface.co/facebook/sam2.1-hiera-large",
+      "version": "hiera-large",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "MoGe-2 (Microsoft)",
+      "url": "https://github.com/microsoft/MoGe",
+      "version": "7ff472d",
+      "license": "MIT"
+    },
+    {
+      "name": "NSFW image detection (Falconsai)",
+      "url": "https://huggingface.co/Falconsai/nsfw_image_detection",
+      "version": "",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "YuNet face detector (bundled)",
+      "url": "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet",
+      "version": "2023mar",
+      "license": "MIT"
+    },
+    {
+      "name": "OmniSVG 1.1 8B (Fudan University, StepFun)",
+      "url": "https://github.com/OmniSVG/OmniSVG",
+      "version": "308b49b",
+      "license": "Apache-2.0"
+    }
+  ],
+  "license": "Apache-2.0, MIT and BSD-3-Clause; HunyuanVideo 1.5 (optional) has Tencent's community licence",
+  "license_notes": "Every model that is downloaded by default allows commercial use. HunyuanVideo 1.5 is optional: its licence does not apply in the EU, the UK and South Korea, and needs an agreement with Tencent above 100 million monthly users.",
+  "platforms": [
+    "linux",
+    "windows"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 12,
+  "recommended_vram_gb": 16,
+  "python": "3.11",
+  "approx_install_gb": 8,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.10.0 (CUDA 12.8)",
+      "torch": "2.10.0",
+      "torchvision": "0.25.0",
+      "cuda": "cu128"
+    },
+    {
+      "type": "pip",
+      "title": "Diffusers, Transformers and the other packages (pinned)",
+      "packages": [
+        "accelerate==1.16.0",
+        "annotated-doc==0.0.7",
+        "annotated-types==0.8.0",
+        "anyio==4.16.0",
+        "bitsandbytes==0.51.0",
+        "certifi==2026.11.20",
+        "cffi==2.1.1",
+        "charset-normalizer==3.5.3",
+        "click==8.5.1",
+        "contourpy==1.3.3",
+        "cycler==0.12.1",
+        "diffusers==0.43.0",
+        "einops==0.8.2",
+        "filelock==4.7.0",
+        "fonttools==4.69.1",
+        "fsspec==2026.9.0",
+        "ftfy==6.3.1",
+        "gguf==0.19.0",
+        "h11==0.16.0",
+        "hf-xet==1.8.2",
+        "httpcore2==2.18.1",
+        "httpx2==2.18.1",
+        "huggingface-hub==2.8.0",
+        "idna==3.22",
+        "imageio-ffmpeg==0.8.2",
+        "importlib-metadata==10.2.0",
+        "jinja2==3.1.6",
+        "kernels==0.19.3",
+        "kiwisolver==1.5.1",
+        "kornia-rs==0.2.0",
+        "kornia==0.9.2",
+        "lazy-importer==0.1.0",
+        "markdown-it-py==4.4.0",
+        "markupsafe==3.0.4",
+        "matplotlib==3.11.2",
+        "mdurl==0.1.2",
+        "mpmath==1.3.0",
+        "networkx==3.6.1",
+        "numpy==2.4.6",
+        "omegaconf==2.4.0",
+        "opencv-python-headless==5.1.0.95",
+        "packaging==26.4",
+        "peft==0.22.0",
+        "pillow==13.0.0",
+        "protobuf==7.37.1",
+        "psutil==7.2.2",
+        "pycparser==3.12",
+        "pydantic-core==2.50.5",
+        "pydantic==2.14.4",
+        "pygments==2.21.0",
+        "pyparsing==3.3.4",
+        "python-dateutil==4.0.0",
+        "pyyaml==6.0.5",
+        "regex==2026.12.19",
+        "requests==2.34.2",
+        "rich==15.0.0",
+        "rotary-embedding-torch==0.9.2",
+        "safetensors==0.8.0",
+        "scipy==1.17.1",
+        "sentencepiece==0.2.3",
+        "setuptools==84.2.1",
+        "shellingham==1.5.4",
+        "soundfile==0.14.0",
+        "spandrel==0.4.2",
+        "sympy==1.14.0",
+        "timm==1.0.32",
+        "tokenizers==0.23.3",
+        "tomlkit==0.15.3",
+        "tqdm==4.70.2",
+        "trimesh==5.2.2",
+        "transformers==5.27.1",
+        "truststore==0.10.5",
+        "typer==0.29.5",
+        "typing-extensions==4.16.0",
+        "typing-inspection==0.4.5",
+        "tzdata==2026.6",
+        "urllib3==2.8.1",
+        "wcwidth==0.9.6",
+        "zipp==4.1.2"
+      ],
+      "timeout_s": 5400
+    },
+    {
+      "type": "git",
+      "title": "SeedVR2 source (pinned)",
+      "url": "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git",
+      "rev": "f7362118d67db1045f4374428a0f5c814c7d0b7a",
+      "dest": "SeedVR2"
+    },
+    {
+      "type": "git",
+      "title": "BiRefNet source (pinned)",
+      "url": "https://github.com/ZhengPeng7/BiRefNet.git",
+      "rev": "0dcc78392cd6f4b4f67d0d144a8459e1e2060223",
+      "dest": "BiRefNet"
+    },
+    {
+      "type": "git",
+      "title": "MoGe source (pinned)",
+      "url": "https://github.com/microsoft/MoGe.git",
+      "rev": "7ff472ddecc2f05fa2efc5396337b3e0de5f7247",
+      "dest": "MoGe"
+    },
+    {
+      "type": "git",
+      "title": "utils3d for MoGe (pinned)",
+      "url": "https://github.com/EasternJournalist/utils3d-moge.git",
+      "rev": "62f09d58509485564e24d5d9f6aac9ee9ebc0c37",
+      "dest": "utils3d-moge"
+    },
+    {
+      "type": "git",
+      "title": "OmniSVG (its token tables, pinned)",
+      "url": "https://github.com/OmniSVG/OmniSVG.git",
+      "rev": "308b49b3e3df29c8b5424bbaa7f1f7c6ff218e8d",
+      "dest": "OmniSVG"
+    }
+  ],
+  "models": [
+    {
+      "id": "safety-check",
+      "title": "Safety check for pictures",
+      "repo": "Falconsai/nsfw_image_detection",
+      "allow_patterns": [
+        "*.json",
+        "model.safetensors"
+      ],
+      "size_gb": 0.35,
+      "license": "Apache-2.0",
+      "required": true,
+      "description": "Every generated picture and video passes this check for nudity before it is saved."
+    },
+    {
+      "id": "flux2-klein-4b",
+      "title": "FLUX.2 klein 4B: makes, edits and fills pictures",
+      "repo": "black-forest-labs/FLUX.2-klein-4B",
+      "revision": "e7b7dc27f91deacad38e78976d1f2b499d76a294",
+      "allow_patterns": [
+        "model_index.json",
+        "scheduler/*",
+        "text_encoder/*",
+        "tokenizer/*",
+        "transformer/*",
+        "vae/*"
+      ],
+      "size_gb": 16.0,
+      "license": "Apache-2.0",
+      "required": false,
+      "description": "The all-rounder: 4 steps, a few seconds per picture on a 16 GB GPU."
+    },
+    {
+      "id": "z-image-turbo",
+      "title": "Z-Image Turbo: the most natural photographs",
+      "repo": "Tongyi-MAI/Z-Image-Turbo",
+      "revision": "f332072aa78be7aecdf3ee76d5c247082da564a6",
+      "allow_patterns": [
+        "model_index.json",
+        "scheduler/*",
+        "text_encoder/*",
+        "tokenizer/*",
+        "transformer/*",
+        "vae/*"
+      ],
+      "size_gb": 32.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "6 billion parameters, 9 steps. The download is large because it is in full precision."
+    },
+    {
+      "id": "qwen-image-base",
+      "title": "Qwen-Image: text encoder and decoder",
+      "repo": "Qwen/Qwen-Image-2512",
+      "allow_patterns": [
+        "model_index.json",
+        "scheduler/*",
+        "text_encoder/*",
+        "tokenizer/*",
+        "vae/*",
+        "transformer/config.json"
+      ],
+      "size_gb": 16.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "Shared by Qwen-Image 2512, Qwen-Image-Edit and 360° pictures; used in 4 bit."
+    },
+    {
+      "id": "qwen-image-2512",
+      "title": "Qwen-Image 2512 (4-bit): best with writing in the picture",
+      "repo": "unsloth/Qwen-Image-2512-GGUF",
+      "revision": "899597deea5b6e8593a021684b4571e06b59ebea",
+      "allow_patterns": [
+        "qwen-image-2512-Q4_K_M.gguf"
+      ],
+      "size_gb": 13.1,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "20 billion parameters. Signs, labels and posters with correct letters."
+    },
+    {
+      "id": "qwen-image-lightning",
+      "title": "Qwen-Image 2512 Lightning (4 steps)",
+      "repo": "lightx2v/Qwen-Image-2512-Lightning",
+      "revision": "4609161e308ce82018a42c2a0c9b107e865bb751",
+      "allow_patterns": [
+        "Qwen-Image-2512-Lightning-4steps-V1.0-bf16.safetensors"
+      ],
+      "size_gb": 0.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "qwen-image-edit-2511",
+      "title": "Qwen-Image-Edit 2511 (4-bit): the most exact edits",
+      "repo": "unsloth/Qwen-Image-Edit-2511-GGUF",
+      "revision": "52838251db242ddd8e8d0118de36c71006d7c397",
+      "allow_patterns": [
+        "qwen-image-edit-2511-Q4_K_M.gguf"
+      ],
+      "size_gb": 13.1,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "qwen-image-edit-base",
+      "title": "Qwen-Image-Edit settings",
+      "repo": "Qwen/Qwen-Image-Edit-2511",
+      "allow_patterns": [
+        "model_index.json",
+        "scheduler/*",
+        "processor/*",
+        "transformer/config.json"
+      ],
+      "size_gb": 0.02,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "qwen-image-edit-lightning",
+      "title": "Qwen-Image-Edit 2511 Lightning (4 steps)",
+      "repo": "lightx2v/Qwen-Image-Edit-2511-Lightning",
+      "revision": "107d238d68b8387e32843d0b4a2e24ceb0d3ad86",
+      "allow_patterns": [
+        "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors"
+      ],
+      "size_gb": 0.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "qwen-360",
+      "title": "360° pictures (LoRA for Qwen-Image)",
+      "repo": "ProGamerGov/qwen-360-diffusion",
+      "revision": "f63e5de60bd27b7d9af9c64f8c591381775ea9aa",
+      "allow_patterns": [
+        "qwen-360-diffusion-2512-int8-bf16-v2.safetensors"
+      ],
+      "size_gb": 1.2,
+      "license": "MIT",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "fastwan22-5b",
+      "title": "FastWan 2.2 5B: 720p video in 3 steps",
+      "repo": "FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers",
+      "revision": "3e187042a324f6f5fb68fd22110a78725253de8f",
+      "allow_patterns": [
+        "model_index.json",
+        "scheduler/*",
+        "text_encoder/*",
+        "tokenizer/*",
+        "transformer/*",
+        "vae/*"
+      ],
+      "size_gb": 24.2,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "Text or a picture → 5 seconds at 1280 × 704, 24 frames per second. About 30 times fewer calculations than the original."
+    },
+    {
+      "id": "wan22-5b",
+      "title": "Wan 2.2 5B: slower, more careful movement",
+      "repo": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "revision": "b8fff7315c768468a5333511427288870b2e9635",
+      "allow_patterns": [
+        "transformer/*"
+      ],
+      "size_gb": 20.0,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "The original weights, 30 steps. Uses FastWan's text encoder and decoder, so download that one too."
+    },
+    {
+      "id": "hunyuan15-i2v",
+      "title": "HunyuanVideo 1.5, 480p, from a picture",
+      "repo": "hunyuanvideo-community/HunyuanVideo-1.5-Diffusers-480p_i2v_step_distilled",
+      "revision": "854c04a4c8a53d990b418c7478f0802c0fc8c726",
+      "size_gb": 36.0,
+      "license": "Tencent Hunyuan Community Licence (not for the EU, the UK and South Korea)",
+      "accept_url": "https://github.com/Tencent-Hunyuan/HunyuanVideo-1.5/blob/main/LICENSE",
+      "required": false,
+      "default": false,
+      "description": "The strongest movement of the three, streamed from RAM on 16 GB GPUs: slow. 32 GB of RAM or more."
+    },
+    {
+      "id": "seedvr2-3b",
+      "title": "SeedVR2 3B: sharpens and enlarges video",
+      "repo": "numz/SeedVR2_comfyUI",
+      "allow_patterns": [
+        "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+        "ema_vae_fp16.safetensors"
+      ],
+      "size_gb": 3.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "big-lama",
+      "title": "LaMa: removes things from pictures",
+      "kind": "url",
+      "url": "https://github.com/Sanster/models/releases/download/add_big_lama/big-lama.pt",
+      "filename": "big-lama.pt",
+      "sha256": "344c77bbcb158f17dd143070d1e789f38a66c04202311ae3a258ef66667a9ea9",
+      "size_gb": 0.21,
+      "license": "Apache-2.0",
+      "required": false
+    },
+    {
+      "id": "birefnet-general",
+      "title": "BiRefNet: cuts objects out",
+      "kind": "url",
+      "url": "https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-epoch_244.pth",
+      "filename": "BiRefNet-general-epoch_244.pth",
+      "sha256": "11341a6a1c12646627e8d28da025bfec8aad027929d377cbe8fd4759636cc77c",
+      "size_gb": 0.89,
+      "license": "MIT",
+      "required": false
+    },
+    {
+      "id": "realesrgan-x4plus",
+      "title": "Real-ESRGAN: enlarges photos",
+      "kind": "url",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth",
+      "filename": "RealESRGAN_x4plus.pth",
+      "sha256": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1",
+      "size_gb": 0.07,
+      "license": "BSD-3-Clause",
+      "required": false
+    },
+    {
+      "id": "realesrgan-anime",
+      "title": "Real-ESRGAN: enlarges drawings",
+      "kind": "url",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth",
+      "filename": "RealESRGAN_x4plus_anime_6B.pth",
+      "sha256": "f872d837d3c90ed2e05227bed711af5671a6fd1c9f7d7e91c911a61f155e99da",
+      "size_gb": 0.02,
+      "license": "BSD-3-Clause",
+      "required": false
+    },
+    {
+      "id": "realesr-general",
+      "title": "Real-ESRGAN: enlarges video quickly",
+      "kind": "url",
+      "url": "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth",
+      "filename": "realesr-general-x4v3.pth",
+      "sha256": "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292",
+      "size_gb": 0.01,
+      "license": "BSD-3-Clause",
+      "required": false
+    },
+    {
+      "id": "grounding-dino",
+      "title": "Grounding DINO: finds things by name",
+      "repo": "IDEA-Research/grounding-dino-tiny",
+      "allow_patterns": [
+        "*.json",
+        "*.txt",
+        "model.safetensors"
+      ],
+      "size_gb": 0.7,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "sam2",
+      "title": "SAM 2.1: exact outlines",
+      "repo": "facebook/sam2.1-hiera-large",
+      "allow_patterns": [
+        "*.json",
+        "model.safetensors"
+      ],
+      "size_gb": 0.9,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "moge2",
+      "title": "MoGe-2: depth for 360° pictures",
+      "repo": "Ruicheng/moge-2-vitl",
+      "allow_patterns": [
+        "model.pt"
+      ],
+      "size_gb": 1.3,
+      "license": "MIT",
+      "required": false,
+      "default": false
+    },
+    {
+      "id": "omnisvg-8b",
+      "title": "OmniSVG 1.1 8B: redraws pictures as clean vectors",
+      "repo": "OmniSVG/OmniSVG1.1_8B",
+      "allow_patterns": [
+        "pytorch_model.bin"
+      ],
+      "size_gb": 17.0,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false,
+      "description": "Runs in 8-bit on a 16 GB GPU, in 4-bit on 12 GB."
+    },
+    {
+      "id": "omnisvg-base",
+      "title": "Qwen2.5-VL 7B: settings and words only (for OmniSVG)",
+      "repo": "Qwen/Qwen2.5-VL-7B-Instruct",
+      "allow_patterns": [
+        "config.json",
+        "preprocessor_config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json",
+        "merges.txt"
+      ],
+      "size_gb": 0.02,
+      "license": "Apache-2.0",
+      "required": false,
+      "default": false
+    }
+  ],
+  "verify": "import torch, torchvision, diffusers, transformers, peft, gguf, bitsandbytes, spandrel, cv2, kornia, timm, scipy, omegaconf, rotary_embedding_torch, imageio_ffmpeg; from diffusers import Flux2KleinPipeline, Flux2KleinInpaintPipeline, ZImagePipeline, QwenImagePipeline, QwenImageEditPlusPipeline, WanImageToVideoPipeline, HunyuanVideo15ImageToVideoPipeline; print('torch', torch.__version__, torch.cuda.is_available(), 'diffusers', diffusers.__version__)",
+  "notes": [
+    "People in photos are left alone: tools that redraw or animate a whole picture stop when they see a face, and edits of a part stop when the part touches a person. ‘Remove’, ‘Cut out’ and ‘Enlarge’ work on every photo. Pictures made with OpenLift are not affected.",
+    "Every picture is saved with how it was made (description, model, seed) and with the IPTC mark for AI-made pictures."
+  ]
+}

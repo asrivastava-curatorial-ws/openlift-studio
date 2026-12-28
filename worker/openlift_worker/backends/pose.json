@@ -1,0 +1,80 @@
+{
+  "id": "pose",
+  "title": "Body tracking from video (MediaPipe)",
+  "summary": "Follows one person through a video and keeps only the movement of the joints, as a BVH file. Google's MediaPipe Pose; runs on any processor, faster than real time.",
+  "category": "character",
+  "capabilities": [
+    "video-to-motion"
+  ],
+  "compute": [
+    "cpu"
+  ],
+  "min_ram_gb": 4,
+  "recommended_ram_gb": 8,
+  "licence_class": "foss",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.7. Runs on the processor and was run here on real pictures and on a filmed mannequin."
+  },
+  "upstream": [
+    {
+      "name": "MediaPipe (Google), with its pose models",
+      "url": "https://github.com/google-ai-edge/mediapipe",
+      "version": "0.10.21",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "OpenCV",
+      "url": "https://github.com/opencv/opencv-python",
+      "version": "4.11.0.86",
+      "license": "Apache-2.0"
+    }
+  ],
+  "license": "Apache-2.0",
+  "license_notes": "",
+  "platforms": [
+    "linux",
+    "windows",
+    "macos"
+  ],
+  "requires_gpu": false,
+  "python": "3.11",
+  "approx_install_gb": 1.1,
+  "steps": [
+    {
+      "type": "pip",
+      "title": "MediaPipe 0.10.21 and its packages (pinned)",
+      "packages": [
+        "absl-py==2.5.1",
+        "attrs==26.1.0",
+        "cffi==2.1.1",
+        "contourpy==1.3.3",
+        "cycler==0.12.1",
+        "flatbuffers==26.12.11",
+        "fonttools==4.69.1",
+        "imageio-ffmpeg==0.8.2",
+        "jax==0.7.1",
+        "jaxlib==0.7.1",
+        "kiwisolver==1.5.1",
+        "matplotlib==3.11.2",
+        "mediapipe==0.10.21",
+        "ml-dtypes==0.5.4",
+        "numpy==1.26.4",
+        "opencv-contrib-python==4.11.0.86",
+        "opt-einsum==3.4.0",
+        "packaging==26.4",
+        "pillow==12.3.0",
+        "protobuf==4.25.9",
+        "pycparser==3.12",
+        "pyparsing==3.3.4",
+        "python-dateutil==4.0.0",
+        "scipy==1.15.3",
+        "sentencepiece==0.2.3",
+        "sounddevice==0.5.6",
+        "tzdata==2026.6"
+      ]
+    }
+  ],
+  "models": [],
+  "verify": "import mediapipe as mp, cv2, scipy, imageio_ffmpeg; p = mp.solutions.pose.Pose(static_image_mode=True, model_complexity=1); p.close(); print('mediapipe', mp.__version__)"
+}

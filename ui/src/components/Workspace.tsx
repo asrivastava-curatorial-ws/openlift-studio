@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { api, fmtDuration, Json } from "../api";
 import { go, refreshJobs, setState, toast, useStore } from "../store";
-import { CompatBadge, Empty, inputKind, LicenceBadge, testedLine, WORKSPACES } from "./common";
+import { CompatBadge, Empty, inputKind, LicenceBadge, testedLine, testedWith, WORKSPACES } from "./common";
+import { ImproveRow } from "./Improve";
 import { InputField, ParamField, visible } from "./fields";
 import { Icon } from "./Icon";
 import { JobDetail, Progress, StatusBadge } from "./JobsPage";
@@ -78,21 +79,26 @@ function Tool({ p }: { p: Json }) {
   useEffect(() => {
     const onDrop = (e: Event) => {
       const paths: string[] = (e as CustomEvent).detail || [];
-      const next: Json = { ...inputs };
-      let used = 0;
+      const placed: [Json, string][] = [];
       for (const path of paths) {
         let k = inputKind(path);
         if (k === "unknown" && !/\.[^./\\]+$/.test(path)) k = "folder";
         const spec = p.inputs.find((i: Json) => i.kinds.includes(k) || i.kinds.includes("any")
           || (k === "mesh" && /\.ply$/i.test(path) && i.kinds.includes("splat")));
-        if (!spec) continue;
-        used++;
-        if (spec.multiple) next[spec.id] = Array.from(new Set([...(next[spec.id] || []), path]));
-        else next[spec.id] = path;
+        if (spec) placed.push([spec, path]);
       }
+      const used = placed.length;
       if (used) {
         e.preventDefault();
-        setInputs(next);
+        // on top of the form as it is now: two drops in a row must not lose the first
+        setInputs((cur: Json) => {
+          const next: Json = { ...cur };
+          for (const [spec, path] of placed) {
+            if (spec.multiple) next[spec.id] = Array.from(new Set([...(next[spec.id] || []), path]));
+            else next[spec.id] = path;
+          }
+          return next;
+        });
         setState((s) => ({ toolJob: { ...s.toolJob, [p.id]: null } }));
         toast("info", `Added ${used} file${used === 1 ? "" : "s"} to ${short(p.title)}`);
       }
@@ -103,7 +109,16 @@ function Tool({ p }: { p: Json }) {
 
   const set = (id: string, v: any) => setValues((s) => ({ ...s, [id]: v }));
   const textParams = p.params.filter((x: Json) => x.type === "text" && x.multiline && visible(x, values));
-  const basic = p.params.filter((x: Json) => !x.advanced && !(x.type === "text" && x.multiline) && visible(x, values));
+  // the prompt improver sits under the prompt, not among the settings
+  const improver = p.enhance ? p.params.find((x: Json) => x.id === "enhance") : null;
+  const basic = p.params.filter((x: Json) => !x.advanced && !(x.type === "text" && x.multiline) && visible(x, values) && x !== improver);
+  const setInput = (id: string, v: any) => setInputs((s) => {
+    const next = { ...s, [id]: v };
+    // what was painted belongs to the picture it was painted on
+    for (const i of p.inputs) if (i.paint === id && s[id] !== v) next[i.id] = null;
+    return next;
+  });
+  const first = (v: any): string | undefined => (Array.isArray(v) ? v[0] : v) || undefined;
   const advanced = p.params.filter((x: Json) => x.advanced && visible(x, values));
   const inputsComplete = p.inputs.every((i: Json) => !i.required || (Array.isArray(inputs[i.id]) ? inputs[i.id].length : inputs[i.id]));
   const canRun = inputsComplete && check && !check.missing.length && !check.problems.length && !busy;
@@ -133,9 +148,15 @@ function Tool({ p }: { p: Json }) {
         <div class="panel-body">
           {p.inputs.length === 0 && textParams.length === 0 && <div class="muted small">This tool needs no input files.</div>}
           {p.inputs.map((i: Json) => (
-            <InputField key={i.id} spec={i} value={inputs[i.id]} onChange={(v) => setInputs((s) => ({ ...s, [i.id]: v }))} />
+            <InputField key={i.id} spec={i} value={inputs[i.id]} labels={i.order_labels?.[values[i.order_by]] || i.order_labels?.[""]} over={i.paint ? first(inputs[i.paint]) : undefined} onChange={(v) => setInput(i.id, v)} />
           ))}
-          {textParams.map((x: Json) => <ParamField key={x.id} p={x} value={values[x.id]} onChange={(v) => set(x.id, v)} />)}
+          {textParams.map((x: Json) => (
+            <div key={x.id}>
+              <ParamField p={x} value={values[x.id]} onChange={(v) => set(x.id, v)} />
+              {p.enhance && x.id === "prompt" && visible(improver || {}, values) && (
+                <ImproveRow p={p} param={improver} values={values} inputs={inputs} setValues={setValues} known={known} />)}
+            </div>
+          ))}
         </div>
       </div>
 
@@ -173,7 +194,7 @@ function Tool({ p }: { p: Json }) {
             {busy ? <span class="spin" /> : <Icon name="play" />} Start
           </button>
           <div class="muted small center-text">{!inputsComplete ? "Add the input on the left to start."
-            : testedLine(p.engines?.[0]?.validation, p.id)}</div>
+            : testedLine(testedWith(p), p.id)}</div>
         </div>
       </div>
 

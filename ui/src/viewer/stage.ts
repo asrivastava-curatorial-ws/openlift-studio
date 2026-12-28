@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { BVHLoader } from "three/examples/jsm/loaders/BVHLoader.js";
 import { ColladaLoader } from "three/examples/jsm/loaders/ColladaLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { FBXLoader } from "three/examples/jsm/loaders/FBXLoader.js";
@@ -16,7 +17,7 @@ import { STLLoader } from "three/examples/jsm/loaders/STLLoader.js";
 import { SparkRenderer, SplatMesh } from "@sparkjsdev/spark";
 
 export type Up = "+Y" | "-Y" | "+Z" | "-Z";
-export type ContentKind = "splat" | "splat4d" | "mesh" | "points";
+export type ContentKind = "splat" | "splat4d" | "mesh" | "points" | "motion";
 export type Progress = (fraction: number, text: string) => void;
 /** Maps a file name referenced by the loaded file (textures, .bin, .mtl) to a URL, or null. */
 export type Resolve = (relative: string) => string | null;
@@ -30,6 +31,9 @@ export interface Loaded {
   hasCollision?: boolean;
   lods?: number;
   cameras?: number;
+  /** Seconds of the animation that plays, and the names of all clips in the file. */
+  duration?: number;
+  clips?: string[];
 }
 
 /** Map a stored up-axis label ("+Y", "COLMAP (-Y)", …) to one of ours. */
@@ -144,6 +148,12 @@ export class Stage {
   private pmrem: THREE.PMREMGenerator;
   private clock = new THREE.Clock();
   private mixer: THREE.AnimationMixer | null = null;
+  private clips: THREE.AnimationClip[] = [];
+  private action: THREE.AnimationAction | null = null;
+  private joints: { mesh: THREE.InstancedMesh; bones: THREE.Object3D[] } | null = null;
+  private inside = false;
+  /** Called while an animation plays, with its time in seconds. */
+  onTime?: (t: number) => void;
   kind: ContentKind = "mesh";
   playing = false;
   fps = 15;
@@ -190,8 +200,12 @@ export class Stage {
 
   private tick() {
     if (this.disposed) return;
-    const dt = this.clock.getDelta();
-    this.mixer?.update(dt);
+    const dt = Math.min(0.1, this.clock.getDelta());
+    if (this.mixer && this.action && !this.action.paused) {
+      this.mixer.update(dt);
+      this.onTime?.(this.action.time);
+    }
+    this.placeJoints();
     if (this.playing && this.frames.length > 1) {
       const now = performance.now();
       if (now - this.lastFrameAt >= 1000 / this.fps) {
@@ -233,6 +247,7 @@ export class Stage {
       if (!dae?.scene) throw new Error("This Collada file has no scene");
       return this.addObject(dae.scene, (dae.scene as any).animations || []);
     }
+    if (ext === "bvh") return this.addMotion(new TextDecoder().decode(buf));
     if (ext === "3mf") return this.addObject(new ThreeMFLoader(manager).parse(buf), []);
     if (ext === "stl") return this.addGeometry(new STLLoader().parse(buf), "STL");
     if (ext === "ply") return this.addGeometry(new PLYLoader().parse(buf), "PLY");
@@ -339,10 +354,7 @@ export class Stage {
       this.skeleton.visible = false;
       this.scene.add(this.skeleton);
     }
-    if (gltf.animations?.length) {
-      this.mixer = new THREE.AnimationMixer(obj);
-      this.mixer.clipAction(gltf.animations[0]).play();
-    }
+    this.startClips(obj, gltf.animations || []);
     this.kind = "mesh";
     this.localBox = this.visibleBox();
     const info: [string, string][] = [["Triangles", Math.round(this.countVisibleTris()).toLocaleString("en-US")], ["Meshes", String(meshes)],
@@ -352,7 +364,7 @@ export class Stage {
     if (bones) info.push(["Skeleton", "yes"]);
     if (gltf.animations?.length) info.push(["Animations", String(gltf.animations.length)]);
     void tris;
-    return { kind: "mesh", info, hasBones: bones, hasCollision: collision > 0, lods: maxLod + 1 };
+    return { kind: "mesh", info, hasBones: bones, hasCollision: collision > 0, lods: maxLod + 1, ...this.clipInfo() };
   }
 
   private async addObj(buf: ArrayBuffer, manager: THREE.LoadingManager, resolve?: Resolve): Promise<Loaded> {
@@ -418,17 +430,95 @@ export class Stage {
       this.skeleton.visible = false;
       this.scene.add(this.skeleton);
     }
-    if (animations.length) {
-      this.mixer = new THREE.AnimationMixer(obj);
-      this.mixer.clipAction(animations[0]).play();
-    }
+    this.startClips(obj, animations);
     this.kind = "mesh";
     this.localBox = this.visibleBox();
     const info: [string, string][] = [["Triangles", Math.round(this.countVisibleTris()).toLocaleString("en-US")], ["Meshes", String(meshes)],
       ["Textures", textured ? "yes" : "no"], ["Size", this.sizeText()]];
     if (bones) info.push(["Skeleton", "yes"]);
     if (animations.length) info.push(["Animations", String(animations.length)]);
-    return { kind: "mesh", info, hasBones: bones };
+    return { kind: "mesh", info, hasBones: bones, ...this.clipInfo() };
+  }
+
+  // ------------------------------------------------------------------ animations
+  private startClips(obj: THREE.Object3D, clips: THREE.AnimationClip[]) {
+    this.clips = clips.filter((c) => c.duration > 0.02);
+    if (!this.clips.length) return;
+    this.mixer = new THREE.AnimationMixer(obj);
+    this.playClip(0);
+  }
+
+  private clipInfo(): Partial<Loaded> {
+    return this.clips.length ? { duration: this.clips[0].duration, clips: this.clips.map((c, i) => c.name || `Motion ${i + 1}`) } : {};
+  }
+
+  /** Play one of the file's clips; returns its length in seconds. */
+  playClip(i: number): number {
+    const clip = this.clips[i];
+    if (!this.mixer || !clip) return 0;
+    this.mixer.stopAllAction();
+    this.action = this.mixer.clipAction(clip);
+    this.action.reset().play();
+    return clip.duration;
+  }
+
+  setAnimationPaused(on: boolean) { if (this.action) this.action.paused = on; }
+
+  seek(t: number) {
+    if (!this.mixer || !this.action) return;
+    this.action.time = t;
+    this.mixer.update(0);
+    this.onTime?.(t);
+  }
+
+  /** A motion file (BVH): the skeleton as bones and joints, moving. */
+  private addMotion(text: string): Loaded {
+    const { skeleton, clip } = new BVHLoader().parse(text);
+    if (!skeleton?.bones?.length) throw new Error("This BVH file has no skeleton");
+    const rootBone = skeleton.bones[0];
+    const holder = new THREE.Group();
+    holder.add(rootBone);
+    this.content.add(holder);
+    this.skeleton = new THREE.SkeletonHelper(rootBone);
+    const mat = this.skeleton.material as THREE.LineBasicMaterial;
+    mat.vertexColors = false;
+    mat.color.set(0x58a6ff);
+    this.scene.add(this.skeleton);
+    this.startClips(rootBone, clip ? [clip] : []);
+    // the space the whole movement takes
+    const box = new THREE.Box3();
+    const n = this.clips.length ? 24 : 1;
+    for (let i = 0; i < n; i++) {
+      if (this.clips.length) this.seek((this.clips[0].duration * i) / n);
+      holder.updateMatrixWorld(true);
+      for (const b of skeleton.bones) box.expandByPoint(new THREE.Vector3().setFromMatrixPosition(b.matrixWorld));
+    }
+    if (this.clips.length) this.seek(0);
+    // the group sits inside the up-axis rotation: back to the file's own coordinates
+    this.localBox = box.applyMatrix4(this.content.matrixWorld.clone().invert());
+    const size = this.localBox.getSize(new THREE.Vector3());
+    const bones = skeleton.bones.filter((b) => b.name !== "ENDSITE");
+    const ball = new THREE.InstancedMesh(new THREE.SphereGeometry(Math.max(1e-4, size.y * 0.011), 12, 8),
+      new THREE.MeshStandardMaterial({ color: 0xe6edf3, roughness: 0.5 }), bones.length);
+    ball.frustumCulled = false;
+    this.scene.add(ball);
+    this.joints = { mesh: ball, bones };
+    this.kind = "motion";
+    const frames = clip?.tracks?.[0]?.times?.length || 0;
+    const secs = this.clips[0]?.duration || 0;
+    return { kind: "motion", hasBones: true, ...this.clipInfo(),
+      info: [["Joints", String(bones.length)], ["Length", `${secs.toFixed(1)} s`], ["Frames", String(frames)], ["Size", this.sizeText()]] };
+  }
+
+  private placeJoints() {
+    if (!this.joints) return;
+    this.content.updateMatrixWorld();      // the bones as they are in this frame, like the lines between them
+    const m = new THREE.Matrix4(), v = new THREE.Vector3();
+    this.joints.bones.forEach((b, i) => {
+      v.setFromMatrixPosition(b.matrixWorld);
+      this.joints!.mesh.setMatrixAt(i, m.makeTranslation(v.x, v.y, v.z));
+    });
+    this.joints.mesh.instanceMatrix.needsUpdate = true;
   }
 
   private addGeometry(g: THREE.BufferGeometry, label: string): Loaded {
@@ -532,7 +622,38 @@ export class Stage {
     this.placeGrid();
   }
 
+  /** Scenes made from one picture are looked at from the point it was taken from: dragging turns the head, the wheel
+   *  zooms, right-dragging leans. */
+  setInside(on: boolean) {
+    if (on === this.inside) return;
+    this.inside = on;
+    this.controls.rotateSpeed = on ? -0.35 : 1;
+    this.controls.panSpeed = on ? 60 : 1;
+    this.controls.enableZoom = !on;
+    this.controls.enableDamping = !on;
+    const el = this.renderer.domElement;
+    if (on) el.addEventListener("wheel", this.zoomLens, { passive: false });
+    else el.removeEventListener("wheel", this.zoomLens);
+    this.frameView();
+  }
+
+  private zoomLens = (e: WheelEvent) => {
+    e.preventDefault();
+    this.camera.fov = THREE.MathUtils.clamp(this.camera.fov * Math.exp(e.deltaY * 0.001), 20, 100);
+    this.camera.updateProjectionMatrix();
+  };
+
   frameView() {
+    if (this.inside) {
+      this.camera.fov = 70;
+      this.camera.near = 0.02;
+      this.camera.far = 5000;
+      this.camera.position.set(0, 0, 0);
+      this.controls.target.set(0, 0, -0.02);
+      this.camera.updateProjectionMatrix();
+      this.controls.update();
+      return;
+    }
     const box = this.worldBox();
     const centre = box.getCenter(new THREE.Vector3());
     const radius = Math.max(1e-3, box.getSize(new THREE.Vector3()).length() / 2);
@@ -548,7 +669,7 @@ export class Stage {
   }
 
   private placeGrid() {
-    const visible = this.grid?.visible ?? this.kind === "mesh";
+    const visible = this.grid?.visible ?? (this.kind === "mesh" || this.kind === "motion");
     if (this.grid) { this.scene.remove(this.grid); this.grid.geometry.dispose(); (this.grid.material as THREE.Material).dispose(); }
     const box = this.worldBox();
     const size = box.getSize(new THREE.Vector3());

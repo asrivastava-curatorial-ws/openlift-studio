@@ -44,7 +44,7 @@ def snapshot(root: Path, parts: dict[str, list[str]], blobs: Path) -> Path:
     return root
 
 
-def models(tmp: Path, xl=False, small=False) -> dict[str, str]:
+def models(tmp: Path, xl=False, small=False, sft=False, large=False) -> dict[str, str]:
     blobs = tmp / "hf" / "blobs"
     main = snapshot(tmp / "hf" / "main", {
         "acestep-v15-turbo": ["config.json", "model.safetensors", "modeling_acestep.py"],
@@ -53,6 +53,10 @@ def models(tmp: Path, xl=False, small=False) -> dict[str, str]:
         "acestep-5Hz-lm-1.7B": ["config.json", "model.safetensors"],
         "": ["README.md"]}, blobs)
     out = {"acestep-main": str(main)}
+    if sft:
+        out["acestep-xl-sft"] = str(snapshot(tmp / "hf" / "sft", {"": ["config.json", "model.safetensors"]}, blobs))
+    if large:
+        out["acestep-lm-4b"] = str(snapshot(tmp / "hf" / "lm4", {"": ["config.json", "model.safetensors"]}, blobs))
     if xl:
         out["acestep-xl-turbo"] = str(snapshot(tmp / "hf" / "xl", {"": ["config.json", "model.safetensors"]}, blobs))
     if small:
@@ -60,13 +64,14 @@ def models(tmp: Path, xl=False, small=False) -> dict[str, str]:
     return out
 
 
-def run_song(tmp: Path, params: dict, ms: dict, inputs: dict | None = None, env: dict | None = None, ok=True, name="job"):
+def run_song(tmp: Path, params: dict, ms: dict, inputs: dict | None = None, env: dict | None = None, ok=True, name="job",
+             given: dict | None = None):
     job = tmp / name
     step = job / "steps" / "compose"
     step.mkdir(parents=True, exist_ok=True)
     log = tmp / f"{name}.calls.jsonl"
     spec = {"job_id": name, "step_id": "compose", "job_dir": str(job), "step_dir": str(step), "inputs": inputs or {},
-            "params": params, "outputs": {}, "models": ms, "paths": {"models": str(tmp / "models")}}
+            "params": params, "outputs": given or {}, "models": ms, "paths": {"models": str(tmp / "models")}}
     (step / "spec.json").write_text(json.dumps(spec))
     r = subprocess.run([sys.executable, "-u", str(ADAPTERS / "song.py"), str(step / "spec.json")], capture_output=True,
                        text=True, timeout=300, cwd=str(step),
@@ -119,7 +124,7 @@ def test_song_from_lyrics_files_arguments_and_model_folder(tmp_path):
         assert (s.parent / meta["repaint_source_latents_file"]).exists()
         assert s.with_suffix(".lrc").read_text().startswith("[00:00.50]")
     arts = [e for e in events if e["type"] == "artifact"]
-    assert [a["kind"] for a in arts] == ["audio", "audio", "file"] and arts[0]["label"].startswith("Song 1 · 0:02 · seed 7")
+    assert [a["kind"] for a in arts] == ["audio", "audio", "file"] and arts[0]["label"] == "Song 1 · 0:02 · clearest words (50%) · seed 7"
     prog = [e["fraction"] for e in events if e["type"] == "progress"]
     assert prog == sorted(prog) and prog[-1] == 1.0
 
@@ -192,6 +197,36 @@ def test_instrumental_xl_on_a_16_gb_card_and_planner_fallbacks(tmp_path):
     events, calls = run_song(tmp_path, dict(BASE, variants=1), ms, env={"FAKE_ACESTEP_VRAM": "8"}, name="small2")
     assert call(calls, "llm_initialize") is None and "0.6B planner" in warnings(events)
     assert call(calls, "generate_music")["params"]["thinking"] is False
+
+
+def test_best_downloaded_model_ranked_versions_and_reference(tmp_path):
+    """‘Automatic’ takes XL SFT when it is there: 50 steps with guidance, one version at a time on a 16 GB card,
+    versions sorted by how clearly the words are sung, guided by a reference track."""
+    ref = tmp_path / "reference.wav"
+    ref.write_bytes(b"RIFF")
+    p = {**BASE, "model": "auto", "variants": 3, "planner": "large"}
+    given = {"enhanced": {"request": "A lullaby about the moon", "model": "gemma.gguf", "fields": {}}}
+    events, calls = run_song(tmp_path, p, models(tmp_path, xl=True, sft=True, large=True), inputs={"reference": str(ref)},
+                             env={"FAKE_ACESTEP_SCORES": "0.41,0.87,0.62"}, given=given)
+    init = call(calls, "initialize_service")
+    assert init["config_path"] == "acestep-v15-xl-sft" and init["quantization"] == "int8_weight_only"
+    assert init["offload_dit_to_cpu"] is True                       # room for the 4B planner on 16 GB
+    assert call(calls, "llm_initialize")["lm_model_path"] == "acestep-5Hz-lm-4B"
+    gens = [c for c in calls if c["call"] == "generate_music"]
+    assert len(gens) == 3
+    for g, seed in zip(gens, (7, 8, 9)):
+        prm, cfg = g["params"], g["config"]
+        assert prm["inference_steps"] == 50 and prm["guidance_scale"] == 7.0 and prm["reference_audio"] == str(ref)
+        assert cfg["batch_size"] == 1 and cfg["seeds"] == [seed]
+    songs = outputs(events)["song_paths"]
+    assert Path(songs[0]).name == "a-lullaby-about-the-1.wav"
+    metas = [json.loads(Path(x).with_suffix(".json").read_text()) for x in songs]
+    assert [m["lyrics_score"] for m in metas] == [0.87, 0.62, 0.41]
+    assert metas[0]["reference"] == "reference.wav" and metas[0]["request"] == "A lullaby about the moon"
+    # without the XL downloads, ‘automatic’ is the standard model as before
+    _, calls = run_song(tmp_path, {**BASE, "model": "auto"}, models(tmp_path / "std"), name="std")
+    assert call(calls, "initialize_service")["config_path"] == "acestep-v15-turbo"
+    assert call(calls, "generate_music")["params"]["inference_steps"] == 8
 
 
 def test_failures_say_what_to_do(tmp_path):
@@ -300,6 +335,7 @@ def test_acestep_manifest():
     assert all("==" in p or p.startswith("flash-attn @ https://") for p in pins), [p for p in pins if "==" not in p]
     assert not any(p.lower().startswith(("torch==", "nvidia-", "triton==")) for p in pins)   # from the torch step
     assert m.steps[3].no_deps and m.steps[3].packages[-1] == "{src}/ACE-Step-1.5"
-    assert {x.id: x.required for x in m.models} == {"acestep-main": True, "acestep-lm-0.6b": False, "acestep-xl-turbo": False}
-    assert all(x.license.startswith("MIT") for x in m.models) and m.validation.status == "untested"
+    assert {x.id: x.required for x in m.models} == {
+        "acestep-main": True, "acestep-lm-0.6b": False, "acestep-xl-turbo": False, "acestep-xl-sft": False, "acestep-lm-4b": False}
+    assert all(x.license.startswith("MIT") for x in m.models)
     assert any(u.license == "Apache-2.0" and "Qwen3-Embedding" in u.name for u in m.upstream)

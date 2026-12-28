@@ -1,5 +1,127 @@
 # Test report — OpenLift Studio
 
+## 2.7.2 (2026-12-25): animated 3D models from video (ActionMeshV2)
+
+Tested on the same PC without a GPU. **Not run:** ActionMeshV2's real weights (12 GB, GPU only), generating the model
+from the first frame (its TripoSG surface extraction, `diso`, builds only with CUDA), and animated splats with the real
+library (gsplat builds only with CUDA). Nobody has judged an animation made by the full model yet:
+`scripts/gpu_smoke_test.sh animate4d animate4dgs` is the first real run.
+
+### ActionMeshV2's own code, with tiny stand-in weights on the CPU
+
+Its pinned source, unmodified, with a motion model, decoupler, coupler, DINOv2 and TripoSG VAE of a few kilobytes built
+from its own classes (`tests/diffusion/make_tiny_actionmesh.py`):
+
+- your own mesh animated by a folder of cut-out frames: a skinned GLB with one key per frame at 24 fps;
+- a video on white (a stand-in for RMBG-1.4) with a GLB as OpenLift's texturing writes it (WebP texture, a turned node),
+  from 0.2 s for 1.2 s at 24 fps: 29 morph targets, the texture kept as PNG;
+- an STL made by an earlier step, frames from an earlier cut-out step at their own rate;
+- what it cannot use: 9 frames, a Draco GLB, an FBX, a splat given as a mesh, a Z-up splat: each with its reason.
+
+Animated splats ran with a stand-in of the library: OpenLift's −Y-up splat reaches it Y-up and its frames come back −Y-up
+(positions, rotations and the colour in 64 directions from 3DGS's own `eval_sh`, degree 3, agree to 10⁻⁴).
+
+SAM 2.1's video model (transformers' streaming `Sam2VideoModel`, tiny weights) followed a subject through a clip and the
+step wrote every frame, a WebM that keeps its transparency (`yuva420p`), the subject on green and the mask.
+
+### Suites
+
+| Suite | Result |
+|---|---|
+| Worker tests as in CI | 352 passed, 52 skipped; the 5 storage-move tests that need 2 GB free disk ran out of it mid-suite and passed on their own (12/12) |
+| Worker tests with local tool environments | 373 passed, plus the same storage tests |
+| Real libraries, tiny models (`test_studio.py`) | 23 passed, 1 skipped (BiRefNet weights not set) |
+| `test_animated_3d.py` (ActionMeshV2's own code) | 15 passed |
+| Contract tests | ActionMeshV2's API, stage messages and progress bar as our adapter follows them; its submodules are OpenLift's TripoSG and TripoSplat pins |
+| `check_manifests.py` | all engines resolve |
+| Browser: 2.7 parts · whole app · audio · voices · jobs | 36/36 · 39/39 · 25/25 · 13/13 · 10/10 |
+| Browser: packaged exhibits, with an ActionMeshV2 GLB that plays in a loop | 25/25 |
+| Viewer: models animated by ActionMeshV2's own GLB writer (skin of 1,024 joints; 48 morph targets) | both play |
+| Installed `.deb` in the desktop webview (WebKitGTK) | 29/29 |
+| Package against the source | adapters, worker and notices identical |
+
+## 2.7.1 (2026-12-23): several pictures, live smoke-test progress
+
+Tested on the same PC without a GPU. Not run: Pixal3D's multi-view weights, and Gemma 4 or Qwen3.6 looking at real
+reference pictures. The orbit cameras were checked against Pixal3D's own example to 1e-15; the framing on its four
+example views (each the same height, as wide as they are).
+
+| Suite | Result |
+|---|---|
+| Worker tests as in CI | 335 passed; the 9 storage-move tests need 2 GB free disk and passed (12/12) once it was freed |
+| Worker tests with local tool environments | 357 passed, plus the same storage tests |
+| Real libraries, tiny models | 20 passed, incl. one object cut out of two pictures with the real BiRefNet |
+| Contract tests | Pixal3D's multi-view pipeline, extractor and loader as our adapter uses them |
+| `check_manifests.py` | all engines resolve |
+| Browser: 2.7 parts · whole app · audio · voices · jobs | 31/31 · 39/39 · 25/25 · 13/13 · 10/10 |
+| Stand-in llama.cpp with Gemma's vocabulary size | the long instructions are read once; then 7 tokens per new request |
+
+## 2.7.0 (2026-12-22): pictures, video, animation, more 3D
+
+Tested on a PC without a GPU (2 CPU cores, 8 GB RAM, no access to Hugging Face).
+
+### Not run: please read first
+
+- **No full model of the new engines was run:** FLUX.2 klein, Z-Image, Qwen-Image, Wan 2.2, HunyuanVideo, SeedVR2,
+  Grounding DINO, SAM 2.1, MoGe-2, OmniSVG, Kimodo, Pixal3D, Hunyuan3D, PartCrafter, Gemma 4, Qwen3.6, ACE-Step XL SFT
+  and its 4B planner. Whether songs, parts, pictures, clips and shapes are *good* can only be judged on a GPU PC.
+- **The exact file lists** of some weights were taken from the projects' code and pages, not from a finished
+  download. If one is wrong, that download or first start says which file is missing.
+- **VR on a headset** was not tried for the new "stand inside" scenes; looking around in a browser was.
+- **Windows** was checked by resolving every package for it, not by running.
+- `scripts/gpu_smoke_test.sh textcad svg song improve image video film motion more3d` is the first real run.
+
+### Run with real weights
+
+- **LaMa** on a 2832 × 1600 photo: a car, a van, a man, two bollards and a bin taken out in 8 s on the CPU; no pixel
+  further than 4 px from the marks changed. A spoon taken off a saucer: docs/screenshots/before-after.jpg.
+- **Real-ESRGAN** (photo, drawing, video models), **BiRefNet** and **ISNet** on photos; the results were looked at.
+- **YuNet** face check, **MediaPipe** body tracking, **NAF** (the replacement of its compiled part differs by at most
+  7 × 10⁻⁷), **Kokoro** and **Demucs**.
+
+### Run with the real libraries and tiny random models
+
+`test_studio.py`, 18 tests: Diffusers, Transformers, GGUF loading, LoRA fusing, memory offloading, TripoSG's,
+PartCrafter's and Hunyuan3D's own pipelines, MoGe's and OmniSVG's own code. Every tool of Image Studio, both video
+tools, the place tool and the redraw tool wrote complete, valid files.
+
+### Suites
+
+| Suite | Result |
+|---|---|
+| Worker tests as in CI | 334 passed, 37 skipped (they need local tool environments) |
+| Worker tests with local tool environments | 353 passed, 3 skipped (integration environments not configured) |
+| Real libraries, tiny models | 18 passed |
+| Contract tests against the pinned sources | 19 passed |
+| `check_manifests.py`, every engine, Linux and Windows | all resolve |
+| Browser: 2.7 parts · whole app · exhibits · packaged exhibit | 28/28 · 39/39 · 21/21 · 21/21 |
+| Browser: audio · voices · jobs · storage move · foreign files | 25/25 · 13/13 · 10/10 · 11/11 · 16/16 |
+| Installed `.deb` in the desktop webview (WebKitGTK), over 2.3.2's data | 29/29; new: motion, before and after, a place from the inside, painting a part |
+| Installed `.deb`, first start with an empty data folder | 8/8, ready in 12 s |
+| `.deb` against the source: adapters, worker, runtime list, notices | identical |
+| CI's test job on the source archive, in a fresh environment from the lock files | worker tests 334 passed, contract tests 19 passed, interface type-checked and built |
+| Every pinned commit (25) and every direct download (6) at its publisher | all still available |
+
+### Measured
+
+- **Motion:** limbs point the same way after retargeting (0.00° error) between skeletons with other proportions and
+  rest poses.
+- **360° distances** on a computed room: median error 0.8 %, 98 % within 1.7 %; no holes 0.3 to 0.5 m from the centre.
+- **OmniSVG paths** against upstream's own drawing library: 752 of 752 identical.
+- **Smoke test:** each of its 69 runs was compared with the tools' real inputs, options and downloads.
+
+### Found by these tests and fixed before release
+
+- Small things taken out of large photos left a faint outline: the last step blended with a mask blurred in
+  proportion to the photo. Each part is now filled in its own window, and the old picture cannot show through.
+- Hunyuan3D and PartCrafter could not have been installed: the newest kornia needs Python 3.11, their environment has
+  3.10. Pinned at 0.8.2.
+- Text → Image could not be started with its default settings: the browser sends "1", the option was "1.0".
+- The improver switched itself on for songs and parts once a language model was installed. It is off until ticked now.
+- A shared module switched Hugging Face to offline when it was imported; in one process with the download code, later
+  downloads were refused.
+- Deleting or moving a storyboard's shot attached its pictures to the wrong shots.
+
 ## 2.3.2 (2026-12-22)
 
 - **2.3.1 GPU run.**
@@ -21,6 +143,10 @@
 - **Packages:** the `.deb` matches the source, adapters and worker included. Its third-party notices
   now list Vocos.
 - **Desktop:** the installed `.deb` passed the desktop-app test, 25/25.
+- **GPU run (RTX A4000, Kubuntu 24.04), `voices` case:** all seven passed, including IndicF5 Kannada
+  narration (35 s), Chatterbox English (22 s) and Hindi (20 s), and the voice changer (17 s).
+- **CI's test job, run here on the files committed for v2.3.2** (fresh environment from the lock, no local
+  test settings): worker tests 186 passed, 23 skipped; contract tests 10 passed.
 
 ## 2.3.1 (2026-12-22)
 

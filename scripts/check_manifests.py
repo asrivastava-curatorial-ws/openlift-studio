@@ -38,6 +38,10 @@ def applies(when: dict | None, platform: str, variant: str) -> bool:
 def requirements(m: dict, platform: str, variant: str, upstream: Path) -> tuple[list[str], list[str]]:
     reqs: list[str] = []
     skipped: list[str] = []
+    layered = bool(m.get("base"))
+    if layered:                          # an engine on top of another one: its few packages must fit the other's
+        reqs, skipped = requirements(json.loads((BACKENDS / f"{m['base']}.json").read_text()), platform, variant, upstream)
+        skipped = [f"{s} [{m['base']}]" for s in skipped]
     for st in m.get("steps", []):
         if not applies(st.get("when"), platform, variant) or (st.get("platforms") and platform not in st["platforms"]):
             continue
@@ -48,7 +52,7 @@ def requirements(m: dict, platform: str, variant: str, upstream: Path) -> tuple[
                     reqs.append(f"{name}=={st[name]}")
         elif t == "pip":
             pk = [p.replace("{src}", str(upstream)) for p in st.get("packages", [])]
-            if st.get("no_deps"):
+            if st.get("no_deps") and not (layered and all("==" in p for p in pk)):
                 skipped.append(f"{st.get('title')} (installed without dependencies)")
                 continue
             if st.get("no_build_isolation"):

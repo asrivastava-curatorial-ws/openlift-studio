@@ -57,6 +57,12 @@ def main() -> None:
     import trimesh
     from scipy.spatial import cKDTree
     spec = _ol.load_spec()
+    src = (spec.input_list("model") or spec.input_list("mesh") or [None])[0]
+    if src and ((spec.get("input_meta") or {}).get(str(src)) or {}).get("inside"):
+        _ol.log("A scene to stand in is made light already; used as it is.")
+        _ol.output("mesh_path", str(src))
+        _ol.progress(1.0, "Nothing to optimise")
+        return
     p = spec.params
     src = None
     if spec.inputs.get("mesh"):

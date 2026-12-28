@@ -41,7 +41,7 @@ def main() -> None:
 
     rembg_mod.BiRefNet = OpenMatting
     mesh_path = Path(spec.outputs.get("mesh_path") or "")
-    image_path = Path(spec.outputs.get("source_image") or spec.input_list("image")[0])
+    image_path = Path(spec.outputs.get("source_image") or spec.picture())
     if not mesh_path.exists():
         _ol.fail("No mesh to texture.")
     _ol.progress(0.05, "Loading TRELLIS.2 texturing models")

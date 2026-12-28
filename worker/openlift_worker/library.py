@@ -32,6 +32,7 @@ KINDS = {
     "code": {".py", ".json"},
     "audio": {".wav", ".mp3", ".flac", ".ogg", ".m4a"},
     "pointcloud": {".ply"},
+    "motion": {".bvh"},
 }
 MAX_IMPORT = 20 * 1024**3
 
@@ -101,7 +102,7 @@ class Library:
                 continue
             for a in j.get("artifacts") or []:
                 path = a.get("path") or ""
-                if a.get("kind") == "folder" or not path:
+                if a.get("kind") in ("folder", "storyboard") or not path:
                     continue
                 key = self.job_key(j["id"], j.get("job_dir") or "", path)
                 ak = a.get("kind")
@@ -110,7 +111,7 @@ class Library:
                                        j.get("ended") or j.get("created") or 0, meta.get(key), source={
                                            "type": "job", "job_id": j["id"], "job_title": j.get("title"),
                                            "pipeline": j.get("pipeline"), "status": j.get("status")},
-                                       up=a.get("up")))
+                                       up=a.get("up"), more={k: a[k] for k in ("inside", "before", "animated") if a.get(k)}))
         for r in added:
             path = str(self.files_dir / r["name"])
             key = f"added:{r['name']}"
@@ -120,7 +121,7 @@ class Library:
         return out
 
     def _entry(self, key: str, path: str, kind: str, label: str, created: float, meta: dict | None,
-               source: dict, up: str | None = None) -> dict:
+               source: dict, up: str | None = None, more: dict | None = None) -> dict:
         p = Path(path)
         try:
             st = p.stat()
@@ -132,7 +133,7 @@ class Library:
         return {"key": key, "path": path, "name": p.name, "ext": p.suffix.lower(), "kind": kind, "label": label,
                 "created": created, "exists": exists, "size": size, "favourite": bool(m.get("favourite")),
                 "tags": [t for t in (m.get("tags") or "").split(",") if t], "note": m.get("note") or "",
-                "thumb": str(thumb) if thumb.is_file() else None, "source": source, "up": up}
+                "thumb": str(thumb) if thumb.is_file() else None, "source": source, "up": up, **(more or {})}
 
     # -------------------------------------------------------------------- edit
     def set_meta(self, key: str, favourite: bool | None = None, tags: list[str] | None = None,

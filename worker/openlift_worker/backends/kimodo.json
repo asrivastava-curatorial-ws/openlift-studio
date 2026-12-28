@@ -1,0 +1,164 @@
+{
+  "id": "kimodo",
+  "title": "Text → body motion (NVIDIA Kimodo)",
+  "summary": "Sentences such as “A person bows and waves” become body movement on a humanoid skeleton (BVH), ready for the mannequin, your own rigged character, Blender, Unity or Unreal. The motion model needs under 3 GB of GPU memory; its text encoder runs in RAM.",
+  "category": "character",
+  "capabilities": [
+    "text-to-motion"
+  ],
+  "compute": [
+    "cuda"
+  ],
+  "min_ram_gb": 24,
+  "recommended_ram_gb": 32,
+  "offload_min_vram_gb": 4,
+  "licence_class": "open-weight",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.7. Its motion files and the step that puts them on characters were tested here with NVIDIA's own exporter; the model itself needs a GPU. Run scripts/gpu_smoke_test.sh motion to test it on your PC."
+  },
+  "upstream": [
+    {
+      "name": "Kimodo (NVIDIA)",
+      "url": "https://github.com/nv-tlabs/kimodo",
+      "version": "e1c219c",
+      "license": "Apache-2.0"
+    },
+    {
+      "name": "Kimodo-SOMA-RP v1.2 weights",
+      "url": "https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2",
+      "version": "0e3c890",
+      "license": "NVIDIA Open Model License"
+    },
+    {
+      "name": "LLM2Vec text encoder (McGill NLP)",
+      "url": "https://huggingface.co/McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised",
+      "version": "",
+      "license": "MIT (adapters); Meta Llama 3 Community License (base model)"
+    },
+    {
+      "name": "Eigen (compiled in)",
+      "url": "https://gitlab.com/libeigen/eigen",
+      "version": "3.4.0",
+      "license": "MPL-2.0"
+    },
+    {
+      "name": "pybind11 (compiled in)",
+      "url": "https://github.com/pybind/pybind11",
+      "version": "2.11.1",
+      "license": "BSD-3-Clause"
+    }
+  ],
+  "license": "Apache-2.0 (code), NVIDIA Open Model License (motion weights), Meta Llama 3 Community License (text encoder)",
+  "license_notes": "Commercial use is allowed. Built with Meta Llama 3: its licence asks for that notice where you hand on the model itself, not the motions you make.",
+  "platforms": [
+    "linux"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 4,
+  "recommended_vram_gb": 8,
+  "python": "3.11",
+  "approx_install_gb": 7,
+  "steps": [
+    {
+      "type": "torch",
+      "title": "PyTorch 2.10.0 (CUDA 12.8)",
+      "torch": "2.10.0",
+      "cuda": "cu128"
+    },
+    {
+      "type": "git",
+      "title": "Kimodo source (pinned)",
+      "url": "https://github.com/nv-tlabs/kimodo.git",
+      "rev": "e1c219c99b4b94ba48be1fb6a1cbc64ecee4c954",
+      "dest": "kimodo"
+    },
+    {
+      "type": "pip",
+      "title": "Kimodo's packages (pinned)",
+      "packages": [
+        "hydra-core==1.3.2",
+        "omegaconf==2.3.0",
+        "numpy==2.3.5",
+        "scipy==1.17.1",
+        "transformers==5.1.0",
+        "urllib3==2.6.3",
+        "peft==0.18.1",
+        "accelerate==1.12.0",
+        "einops==0.8.2",
+        "tqdm==4.67.1",
+        "packaging==26.0",
+        "pydantic==2.12.5",
+        "filelock==3.20.3",
+        "trimesh==4.11.1",
+        "pillow==12.1.0",
+        "sentencepiece==0.2.1",
+        "bvhio==1.5.4",
+        "cmake==4.2.1",
+        "setuptools==80.10.2"
+      ]
+    },
+    {
+      "type": "pip_local",
+      "title": "Foot-contact correction (compiles C++, a minute)",
+      "path": "kimodo/MotionCorrection",
+      "optional": true
+    }
+  ],
+  "models": [
+    {
+      "id": "kimodo-soma",
+      "title": "Kimodo SOMA RP v1.2",
+      "repo": "nvidia/Kimodo-SOMA-RP-v1.2",
+      "revision": "0e3c89024d896064b6851201373f7834784a386b",
+      "size_gb": 1.2,
+      "license": "NVIDIA Open Model License"
+    },
+    {
+      "id": "llm2vec-mntp",
+      "title": "LLM2Vec adapter 1 of 2",
+      "repo": "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.py",
+        "*.txt"
+      ],
+      "size_gb": 0.2,
+      "license": "MIT"
+    },
+    {
+      "id": "llm2vec-supervised",
+      "title": "LLM2Vec adapter 2 of 2",
+      "repo": "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.py",
+        "*.txt"
+      ],
+      "size_gb": 0.2,
+      "license": "MIT"
+    },
+    {
+      "id": "llama3-8b-instruct",
+      "title": "Meta Llama 3 8B Instruct (text encoder)",
+      "repo": "meta-llama/Meta-Llama-3-8B-Instruct",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "LICENSE",
+        "USE_POLICY.md"
+      ],
+      "size_gb": 16.1,
+      "license": "Meta Llama 3 Community License",
+      "gated": true,
+      "accept_url": "https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct",
+      "description": "Gated: accept Meta's terms on Hugging Face once and add your token in Settings."
+    }
+  ],
+  "verify": "import sys, os; sys.path.insert(0, os.path.join(os.environ['OPENLIFT_SRC'], 'kimodo')); import torch; from kimodo import DEFAULT_MODEL, load_model; from kimodo.exports.bvh import save_motion_bvh; import importlib.util as u; print('kimodo', DEFAULT_MODEL, 'torch', torch.__version__, torch.cuda.is_available(), 'foot correction', bool(u.find_spec('motion_correction')))",
+  "notes": [
+    "For a movement without text, use Video → Motion: it needs no GPU and no gated download."
+  ]
+}

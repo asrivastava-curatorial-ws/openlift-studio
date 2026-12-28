@@ -108,6 +108,7 @@ def main() -> None:
         model = Path(spec.outputs[p["source_output"]])
     if model is None or not model.exists():
         _ol.fail("No model to package.")
+    inside = bool(((spec.get("input_meta") or {}).get(str(original)) or {}).get("inside")) if original else False
     if not TEMPLATE.exists():
         _ol.fail(f"The exhibit viewer is missing ({TEMPLATE.name}); reinstall OpenLift Studio.")
     t0 = time.time()
@@ -204,7 +205,9 @@ def main() -> None:
         "language_names": {lg: LANG_NAMES[lg] for lg in langs},
         "default_language": default,
         "model": {"type": kind, "file": asset_file, "up": up, "scale_mm_per_unit": scale,
-                  "home_view": ann.get("home_view")},
+                  "home_view": ann.get("home_view"),
+                  # a scene made from one picture: visitors stand at its origin and look around
+                  **({"inside": True, "eye_height": float(meta.get("eye") or 1.6)} if inside else {})},
         "hotspots": hotspots,
         "narration": narration,
         "kiosk": {"idle_seconds": int(p.get("idle_seconds", 90)), "auto_rotate": bool(p.get("auto_rotate", True)),

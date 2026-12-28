@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import hashlib
 import hmac
 import mimetypes
 import os
@@ -14,7 +15,6 @@ import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -39,7 +39,7 @@ from .settings import SettingsStore
 SERVABLE_EXT = set(MESH_EXT + IMAGE_EXT + VIDEO_EXT) | {
     ".splat", ".spz", ".ksplat", ".sog", ".bin", ".mtl", ".json", ".py", ".step", ".stp", ".txt", ".log",
     ".csv", ".gif", ".svg", ".dae", ".3mf", ".ktx2", ".tga", ".md", ".mp3", ".wav", ".ogg", ".m4a", ".opus", ".flac",
-    ".lrc", ".srt", ".vtt"}
+    ".lrc", ".srt", ".vtt", ".bvh"}
 # Files that could run script if opened directly get a sandbox (an SVG from elsewhere must not reach the API).
 SANDBOXED_EXT = {".svg"}
 
@@ -109,7 +109,7 @@ def spec_extras(library: Library, engine: Engine, job) -> dict:
             for a in j.get("artifacts") or []:
                 ap = a.get("path")
                 if ap in wanted:
-                    meta[ap] = {k: a[k] for k in ("kind", "label", "up") if a.get(k)}
+                    meta[ap] = {k: a[k] for k in ("kind", "label", "up", "inside", "eye") if a.get(k)}
                     sources[j["id"]] = j
     out = {"app_version": __version__, "annotations": library.annotations_for(paths), "input_meta": meta}
     if job.pipeline in ("archive",):
@@ -347,6 +347,10 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
         d["fit"] = vram_fit(m, gpus, ctx.store.settings.gpu_index)
         d["models"] = [{**spec.model_dump(), "status": ctx.models.status(m, spec), "source": source_view(m, spec)}
                        for spec in m.models]
+        for x in d["models"]:            # one copy on the disk can serve several engines
+            other = ctx.manifests.get(str(x["status"].get("shared_with") or "").split("/")[0])
+            if other is not None and other.id != m.id:
+                x["status"]["shared"] = other.title
         d["step_titles"] = [s.title or s.type for s in m.steps]
         d["download_gb"] = round(sum(s.size_gb for s in m.models if s.required or s.default), 2)
         return d
@@ -453,8 +457,15 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
     def list_pipelines():
         out = []
         prof = hw_profile()
+        ready = {bid for bid, models in {"acestep": ["acestep-main"]}.items() if not ctx.engine.missing([(bid, models)])}
+        improve = set(ctx.store.settings.improve)
         for p in CATALOG.values():
             d = p.to_dict()
+            for prm in d["params"]:
+                if prm.get("auto_on") and prm["auto_on"] in ready:  # e.g. a film's music, once the song engine is there
+                    prm["default"] = True
+                if prm["id"] == "enhance" and p.id in improve:      # off until the user ticks it, then remembered
+                    prm["default"] = True
             params = p.resolve_params({})
             d["missing"] = ctx.engine.missing_requirements(p.id, {}, params)
             verdicts = []
@@ -467,7 +478,7 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
             d["engines"] = [{"id": bid, "title": ctx.manifests[bid].title,
                              "licence_class": compat.licence_class(ctx.manifests[bid]),
                              "validation": ctx.manifests[bid].validation.model_dump()}
-                            for bid, _ in p.requirements({}, params) if bid in ctx.manifests]
+                            for bid in dict.fromkeys(b for b, _ in p.requirements({}, params)) if bid in ctx.manifests]
             out.append(d)
         return out
 
@@ -674,9 +685,7 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
             subprocess.Popen(["xdg-open", str(target)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return {"ok": True}
 
-    @app.post("/api/screenshot", dependencies=[Depends(auth)])
-    def save_screenshot(body: dict = Body(...)):
-        """Save a viewer screenshot (PNG data URL) under <output>/screenshots; the name is ours, not the caller's."""
+    def png_of(body: dict) -> bytes:
         data_url = str(body.get("data_url", ""))
         prefix = "data:image/png;base64,"
         if not data_url.startswith(prefix):
@@ -687,6 +696,23 @@ def create_app(ctx: Context, ui_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, "invalid base64 data")
         if len(png) > 64 * 1024 * 1024 or not png.startswith(b"\x89PNG\r\n\x1a\n"):
             raise HTTPException(400, "not a PNG image (or larger than 64 MB)")
+        return png
+
+    @app.post("/api/painted", dependencies=[Depends(auth)])
+    def save_painted(body: dict = Body(...)):
+        """Keep the part somebody painted over a picture (white on black), as an input file for a job."""
+        png = png_of(body)
+        folder = ctx.paths.root / "painted"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f"part-{hashlib.sha256(png).hexdigest()[:16]}.png"
+        if not path.exists():
+            path.write_bytes(png)
+        return {"path": str(path)}
+
+    @app.post("/api/screenshot", dependencies=[Depends(auth)])
+    def save_screenshot(body: dict = Body(...)):
+        """Save a viewer screenshot (PNG data URL) under <output>/screenshots; the name is ours, not the caller's."""
+        png = png_of(body)
         stem = re.sub(r"[^A-Za-z0-9._-]+", "_", Path(str(body.get("name", "view"))).stem)[:60] or "view"
         out_root = Path(ctx.store.settings.output_dir) if ctx.store.settings.output_dir else ctx.paths.results
         folder = out_root / "screenshots"

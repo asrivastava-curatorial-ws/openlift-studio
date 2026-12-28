@@ -1,7 +1,7 @@
 """The packaged exhibit in a real browser (Playwright + Chrome): one-file HTML from file://, and the folder
 version from its own serve.py.
 
-    python tests/ui/exhibit_viewer.py <exhibit .html with hotspots> [<splat exhibit .html>]
+    python tests/ui/exhibit_viewer.py <exhibit .html with hotspots> [<splat exhibit .html>] [<animated model exhibit .html>]
 
 Checks: starts offline with no console errors, draws the model, hotspot pins open their card and fly the
 camera, the language switch changes every text, narration buttons follow the language, the info panel,
@@ -27,7 +27,8 @@ def main() -> int:
     from playwright.sync_api import sync_playwright
     SHOTS.mkdir(parents=True, exist_ok=True)
     html = Path(sys.argv[1]).resolve()
-    splat_html = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
+    splat_html = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 and sys.argv[2] != "-" else None
+    moving_html = Path(sys.argv[3]).resolve() if len(sys.argv) > 3 else None
     results: list[tuple[str, bool, str]] = []
 
     def check(name, ok, detail=""):
@@ -126,6 +127,21 @@ def main() -> int:
             page.screenshot(path=str(SHOTS / "exhibit-05-splat.png"))
             real = [e for e in errors if "favicon" not in e]
             check("splat exhibit: no console errors", not real, "; ".join(real[:3]))
+        if moving_html:                                  # an animated GLB, e.g. from Video → animated 3D model
+            errors = []
+            page = br.new_page(viewport={"width": 1000, "height": 700})
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(moving_html.as_uri())
+            page.wait_for_function("window.__exhibit && window.__exhibit.state !== 'loading'", timeout=60_000)
+            check("animated exhibit: starts", page.evaluate("window.__exhibit.state") == "ready", page.evaluate("window.__exhibit.error || ''"))
+            t1 = page.evaluate("window.__exhibit.playing()")
+            page.wait_for_timeout(1200)
+            t2 = page.evaluate("window.__exhibit.playing()")
+            check("animated exhibit: the model moves, in a loop", page.evaluate("window.__exhibit.clips") >= 1 and t2 > t1,
+                  f"{page.evaluate('window.__exhibit.clips')} clip(s), {t1:.2f} → {t2:.2f} s")
+            check("animated exhibit: draws the model", busy(page) > 6, f"σ {busy(page):.1f}")
+            page.screenshot(path=str(SHOTS / "exhibit-06-animated.png"))
+            check("animated exhibit: no page errors", not errors, "; ".join(errors[:3]))
         br.close()
     failed = [r for r in results if not r[1]]
     print(f"\n{len(results) - len(failed)}/{len(results)} checks passed; screenshots in {SHOTS}")

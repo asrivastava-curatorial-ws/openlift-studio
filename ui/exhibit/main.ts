@@ -25,7 +25,9 @@ type View = { position: number[]; target: number[] };
 type Hotspot = { id: string; position: number[]; normal: number[] | null; view: View | null; title: Texts; text: Texts; audio: Texts };
 interface Exhibit {
   format: string; title: Texts; description: Texts; credit?: string; languages: string[]; language_names?: Texts;
-  default_language: string; model: { type: "mesh" | "splat"; file: string; up?: string; scale_mm_per_unit?: number | null; home_view?: View | null };
+  default_language: string; model: { type: "mesh" | "splat"; file: string; up?: string; scale_mm_per_unit?: number | null; home_view?: View | null;
+    /** A scene to stand in: seen from its origin, which is this far above its floor (metres). */
+    inside?: boolean; eye_height?: number };
   hotspots: Hotspot[]; narration: Texts; kiosk: { idle_seconds: number; auto_rotate: boolean; attract: boolean; background: string };
   xr: { mode: "ar" | "vr" | "off" };
 }
@@ -145,6 +147,7 @@ async function main() {
 
   // model
   let box = new THREE.Box3();
+  let mixer: THREE.AnimationMixer | null = null;          // an animated GLB (e.g. Video → animated 3D) plays in a loop
   const buf = await bytes(ex.model.file, (f) => setLoad(f * 0.9));
   setLoad(0.95);
   const ext = ex.model.file.split(".").pop()!.toLowerCase();
@@ -163,8 +166,13 @@ async function main() {
       manager.setURLModifier((u) => (u.endsWith("draco_wasm_wrapper.js") ? wrapperUrl : u.endsWith("draco_decoder.wasm") ? dracoWasm : u));
       const draco = new DRACOLoader(manager).setDecoderPath("inline/");
       const loader = new GLTFLoader(manager).setDRACOLoader(draco).setMeshoptDecoder(MeshoptDecoder);
-      obj = (await loader.parseAsync(buf, "")).scene;
+      const gltf = await loader.parseAsync(buf, "");
+      obj = gltf.scene;
       draco.dispose();
+      if (gltf.animations?.length) {
+        mixer = new THREE.AnimationMixer(obj);
+        for (const clip of gltf.animations) mixer.clipAction(clip).play();
+      }
     } else if (ext === "obj") {
       obj = new OBJLoader().parse(new TextDecoder().decode(buf));
     } else {
@@ -183,8 +191,10 @@ async function main() {
   // views
   const v3 = (a: number[]) => new THREE.Vector3(a[0], a[1], a[2]);
   const toWorld = (a: number[]) => { root.updateMatrixWorld(true); return v3(a).applyMatrix4(content.matrixWorld); };
+  const inside = !!ex.model.inside;
   const autoView = (): { position: THREE.Vector3; target: THREE.Vector3 } => {
     root.updateMatrixWorld(true);
+    if (inside) return { position: toWorld([0, 0, 0]), target: toWorld([0, 0, -0.02]) };
     const wb = box.clone().applyMatrix4(content.matrixWorld);
     const c = wb.getCenter(new THREE.Vector3());
     const d = radius / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
@@ -195,8 +205,8 @@ async function main() {
     camera.position.copy(v.position);
     controls.target.copy(v.target);
     const d = v.position.distanceTo(v.target);
-    camera.near = Math.max(1e-4, d / 1000);
-    camera.far = Math.max(d * 200, radius * 50);
+    camera.near = inside ? 0.02 : Math.max(1e-4, d / 1000);
+    camera.far = inside ? Math.max(5000, radius * 50) : Math.max(d * 200, radius * 50);
     camera.updateProjectionMatrix();
     controls.update();
   };
@@ -204,9 +214,27 @@ async function main() {
   const flyTo = (v: { position: THREE.Vector3; target: THREE.Vector3 }, ms = 900) => {
     fly = { from: [camera.position.clone(), controls.target.clone()], to: [v.position.clone(), v.target.clone()], t0: performance.now(), ms };
   };
-  setCam(home());
-  controls.minDistance = radius * 0.08;
-  controls.maxDistance = radius * 8;
+  if (inside) {
+    // dragging turns the head, the wheel or two fingers zoom, moving along is not possible
+    camera.fov = 70;
+    controls.rotateSpeed = -0.35;
+    controls.enableDamping = controls.enablePan = controls.enableZoom = false;
+    controls.autoRotateSpeed = 0.35;
+    const lens = (k: number) => { camera.fov = THREE.MathUtils.clamp(camera.fov * k, 20, 95); camera.updateProjectionMatrix(); };
+    host.addEventListener("wheel", (e) => { e.preventDefault(); lens(Math.exp(e.deltaY * 0.001)); }, { passive: false });
+    let apart = 0;
+    host.addEventListener("touchmove", (e) => {
+      if (e.touches.length !== 2) { apart = 0; return; }
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      if (apart) lens(apart / d);
+      apart = d;
+    }, { passive: true });
+    setCam(home());
+  } else {
+    setCam(home());
+    controls.minDistance = radius * 0.08;
+    controls.maxDistance = radius * 8;
+  }
 
   // header, languages, about
   const langs = $("#langs");
@@ -315,7 +343,7 @@ async function main() {
   setInterval(() => { if (!idle && !renderer.xr.isPresenting && performance.now() - last > idleSeconds * 1000) goIdle(); }, 1000);
 
   // WebXR: place the object at real size (AR passthrough) or in VR
-  const xrMode = ex.xr?.mode === "vr" ? "immersive-vr" : ex.xr?.mode === "ar" ? "immersive-ar" : null;
+  const xrMode = (inside && ex.xr?.mode !== "off") || ex.xr?.mode === "vr" ? "immersive-vr" : ex.xr?.mode === "ar" ? "immersive-ar" : null;
   let xrSupported = false;
   if (xrMode && (navigator as any).xr) {
     try { xrSupported = await (navigator as any).xr.isSessionSupported(xrMode); } catch { xrSupported = false; }
@@ -325,7 +353,7 @@ async function main() {
     b.hidden = !xrSupported;
     b.textContent = renderer.xr.isPresenting ? t(UI.exit) : t(xrMode === "immersive-vr" ? UI.vr : UI.ar);
   }
-  const metresPerUnit = ex.model.scale_mm_per_unit ? ex.model.scale_mm_per_unit / 1000 : 0.6 / Math.max(size.x, size.y, size.z, 1e-6);
+  const metresPerUnit = inside ? 1 : ex.model.scale_mm_per_unit ? ex.model.scale_mm_per_unit / 1000 : 0.6 / Math.max(size.x, size.y, size.z, 1e-6);
   $("#btn-xr").onclick = async () => {
     if (renderer.xr.isPresenting) { await renderer.xr.getSession()?.end(); return; }
     const session = await (navigator as any).xr.requestSession(xrMode, { requiredFeatures: ["local-floor"], optionalFeatures: ["hit-test"] });
@@ -339,11 +367,12 @@ async function main() {
     root.updateMatrixWorld(true);
     const wb = box.clone().applyMatrix4(content.matrixWorld);
     const c = wb.getCenter(new THREE.Vector3());
-    root.position.set(-c.x, -wb.min.y, -c.z - 1.2);       // on the floor, 1.2 m in front
+    if (inside) root.position.set(0, ex.model.eye_height || 1.6, 0);      // standing where the picture was taken, its floor on ours
+    else root.position.set(-c.x, -wb.min.y, -c.z - 1.2);       // on the floor, 1.2 m in front
     // tap a surface (hit test) to put it there
     let hitSource: any = null;
     const viewer = await session.requestReferenceSpace("viewer");
-    if (session.requestHitTestSource) hitSource = await session.requestHitTestSource({ space: viewer }).catch(() => null);
+    if (session.requestHitTestSource && !inside) hitSource = await session.requestHitTestSource({ space: viewer }).catch(() => null);
     session.addEventListener("select", (e: any) => {
       if (!hitSource) return;
       const res = e.frame.getHitTestResults(hitSource);
@@ -378,7 +407,10 @@ async function main() {
   window.addEventListener("resize", resize);
   resize();
   const tmp = new THREE.Vector3();
+  const clock = new THREE.Clock();
   renderer.setAnimationLoop(() => {
+    const dt = clock.getDelta();
+    if (mixer) mixer.update(Math.min(dt, 0.1));
     if (fly) {
       const k = Math.min(1, (performance.now() - fly.t0) / fly.ms);
       const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
@@ -407,6 +439,7 @@ async function main() {
   $("#loading").classList.add("done");
   Object.assign(status, { state: "ready", kind: ex.model.type, hotspots: ex.hotspots.length, languages: ex.languages,
     lang: () => lang, idle: () => idle, xr: xrSupported, openSpot: () => openSpot?.id || null,
+    clips: mixer ? (mixer as any)._actions.length : 0, playing: () => (mixer ? mixer.time : 0),
     camera: () => camera.position.toArray().map((x) => Math.round(x * 1000) / 1000) });
 }
 

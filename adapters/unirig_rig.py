@@ -21,8 +21,8 @@ def main() -> None:
     p = spec.params
     root = spec.src / "UniRig"
     src = None
-    if spec.inputs.get("mesh"):
-        src = spec.input_list("mesh")[0]
+    if spec.inputs.get("mesh") or spec.inputs.get("character"):
+        src = (spec.input_list("mesh") or spec.input_list("character"))[0]
     elif spec.outputs.get("mesh_path"):
         src = Path(spec.outputs["mesh_path"])
     if src is None or not src.exists():

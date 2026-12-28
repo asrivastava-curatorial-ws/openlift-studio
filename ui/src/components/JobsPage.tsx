@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, openPath, fileUrl, fmtBytes, fmtDuration, fmtTime, Json, reveal } from "../api";
-import { go, openInViewer, setState, toast, useStore } from "../store";
-import { LicenceBadge, SendToMenu } from "./common";
+import { go, openInViewer, setState, toast, useStore, viewOf } from "../store";
+import { KIND_ICON, LicenceBadge, SendToMenu } from "./common";
 import { Icon } from "./Icon";
 
 const STATUS_BADGE: Record<string, string> = {
@@ -120,8 +120,31 @@ export function JobsPage() {
   );
 }
 
-const ART_ICON: Record<string, string> = { splat: "sparkles", splat4d: "film", mesh: "cube", cad: "ruler", code: "code", video: "play",
-  image: "eye", folder: "folder", pointcloud: "sparkles", file: "file" };
+const PICTURE = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
+const PLAYS = /\.(mp4|webm|m4v|mov)$/i;
+
+/** Pictures and clips of a job at a size where they can be compared; the list below has every file. */
+function Gallery({ items }: { items: Json[] }) {
+  const pics = items.filter((a) => a.kind === "image" && PICTURE.test(a.path));
+  const clips = items.filter((a) => a.kind === "video" && PLAYS.test(a.path));
+  if (!pics.length && !clips.length) return null;
+  return (
+    <>
+      {clips.slice(-1).map((a) => (
+        <div key={a.path} class="gal-video"><video src={fileUrl(a.path)} controls loop playsInline preload="metadata" /></div>))}
+      {pics.length > 0 && (
+        <div class={`gallery ${pics.length === 1 ? "one" : ""}`}>
+          {pics.slice(0, 24).map((a) => (
+            <figure key={a.path} class={/cutout|mask/i.test(a.path) || /\.svg$/i.test(a.path) ? "checker" : ""} title="Open in the Viewer" onClick={() => openInViewer(viewOf(a))}>
+              <img src={fileUrl(a.path)} alt={a.label} loading="lazy" />
+              <figcaption class="small ellipsis" title={a.label}>{a.label}</figcaption>
+            </figure>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 export function JobDetail({ id }: { id: string }) {
   const job = useStore((s) => s.jobs[id]);
@@ -204,6 +227,7 @@ export function JobDetail({ id }: { id: string }) {
               ))}
             </div>
             <div class="section-title" style={{ marginTop: 18 }}>Results</div>
+            <Gallery items={mainArtifacts} />
             {mainArtifacts.length === 0 ? <div class="muted small">Results appear here as steps finish.</div> : (
               <div class="card">
                 {mainArtifacts.map((a: Json) => <Artifact key={a.path} a={a} />)}
@@ -218,19 +242,19 @@ export function JobDetail({ id }: { id: string }) {
 }
 
 function Artifact({ a }: { a: Json }) {
-  const viewable = ["splat", "splat4d", "mesh", "video", "image", "pointcloud", "code", "cad"].includes(a.kind) ||
-    /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|step|stp|iges|igs|brep|usdz|usd|blend|splat|spz|mp4|webm|png|jpg|jpeg|webp|py|json)$/i.test(a.path);
+  const viewable = ["splat", "splat4d", "mesh", "video", "image", "pointcloud", "code", "cad", "motion"].includes(a.kind) ||
+    /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|bvh|step|stp|iges|igs|brep|usdz|usd|blend|splat|spz|mp4|webm|png|jpg|jpeg|webp|py|json)$/i.test(a.path);
   return (
     <div class="artifact">
-      {a.kind === "image" ? <img class="art-thumb" src={fileUrl(a.path)} alt="" loading="lazy" /> : <Icon name={ART_ICON[a.kind] || "file"} />}
+      {a.kind === "image" ? <img class="art-thumb" src={fileUrl(a.path)} alt="" loading="lazy" /> : <Icon name={KIND_ICON[a.kind] || "file"} />}
       <div style={{ minWidth: 0 }}>
         <div>{a.label}</div>
         <div class="path" title={a.path}>{"\u200E" + a.path + "\u200E"}</div>
       </div>
       <div class="row" style={{ flexWrap: "nowrap" }}>
-        {viewable && <button class="btn small" onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}><Icon name="eye" size={13} /> View</button>}
+        {viewable && <button class="btn small" onClick={() => openInViewer(viewOf(a))}><Icon name="eye" size={13} /> View</button>}
         {/\.html?$/i.test(a.path) && <button class="btn small" title="Open with the default browser" onClick={() => openPath(a.path)}><Icon name="monitor" size={13} /> Open</button>}
-        <SendToMenu path={a.path} kind={a.kind} label={a.label} up={a.up} />
+        <SendToMenu path={a.path} kind={a.kind} label={a.label} up={a.up} more={a} />
         <button class="btn small ghost" title="Show in folder" onClick={() => reveal(a.path)}><Icon name="folder" size={13} /></button>
       </div>
     </div>

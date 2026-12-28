@@ -13,10 +13,10 @@ import threading
 import time
 from pathlib import Path
 
-from .envs import EnvManager, InstallError, Reporter
+from .envs import EnvManager, Reporter
 from .manifest import BackendManifest, ModelSpec
 from .paths import AppPaths
-from .procs import ProcessFailed, run_streaming
+from .procs import Cancelled, run_streaming
 from .settings import SettingsStore
 from . import system
 
@@ -95,11 +95,52 @@ class ModelManager:
         rec = self._state.get(self.key(m.id, spec.id))
         if rec and rec.get("status") == "ready":
             p = rec.get("path")
-            if spec.kind == "hf" and p and not Path(p).exists():
+            if spec.kind in ("hf", "url") and p and not Path(p).exists():
                 return {"state": "missing", "reason": "cache folder was deleted"}
             return {"state": "ready", "completed_at": rec.get("completed_at"), "bytes": rec.get("bytes"),
-                    "commit": rec.get("commit")}
+                    "commit": rec.get("commit"), **({"shared_with": rec["shared_with"]} if rec.get("shared_with") else {})}
+        if self._adopt(m, spec):
+            return self.status(m, spec)
         return {"state": "missing"}
+
+    def _adopt(self, m: BackendManifest, spec: ModelSpec) -> bool:
+        """Weights another engine has downloaded already (same repository, commit and files) are used as they are:
+        TRELLIS.2's image encoder serves Pixal3D too, without a second download."""
+        if spec.kind == "url" and spec.sha256:
+            for key, rec in list(self._state.items()):
+                if rec.get("status") == "ready" and rec.get("sha256") == spec.sha256 and rec.get("path") and Path(rec["path"]).exists() \
+                        and key != self.key(m.id, spec.id):
+                    with self._lock:
+                        self._state[self.key(m.id, spec.id)] = {**rec, "shared_with": key}
+                        self._save()
+                    return True
+            return False
+        if spec.kind != "hf" or not spec.repo or self.source(m, spec)["custom"]:
+            return False
+        for key, rec in list(self._state.items()):
+            if rec.get("status") != "ready" or rec.get("repo") != spec.repo or not rec.get("path") or key == self.key(m.id, spec.id):
+                continue
+            snap = Path(rec["path"])
+            if not snap.is_dir() or rec.get("source"):
+                continue
+            rev = spec.revision or "main"
+            if COMMIT_RE.match(rev):
+                if snap.name != rev:
+                    continue
+            else:
+                try:
+                    if (snap.parent.parent / "refs" / rev).read_text("utf-8").strip() != snap.name:
+                        continue
+                except OSError:
+                    continue
+            have = [rel for rel, _ in _snapshot_files(snap)]
+            if not spec.allow_patterns or not all(any(_matches(rel, [p]) for rel in have) for p in spec.allow_patterns):
+                continue
+            with self._lock:
+                self._state[self.key(m.id, spec.id)] = {**rec, "shared_with": key}
+                self._save()
+            return True
+        return False
 
     def repair_refs(self, manifests: dict[str, BackendManifest]) -> int:
         """Give every downloaded Hugging Face model its refs/<revision> (see ensure_hf_ref), so weights
@@ -129,6 +170,8 @@ class ModelManager:
     def download(self, m: BackendManifest, spec: ModelSpec, rep: Reporter) -> dict:
         if spec.kind == "hf":
             rec = self._download_hf(m, spec, rep)
+        elif spec.kind == "url":
+            rec = self._download_url(m, spec, rep)
         else:
             rec = self._download_adapter(m, spec, rep)
         with self._lock:
@@ -160,7 +203,7 @@ class ModelManager:
             rep.log(f"{spec.title}: using the source set in Engines → Source…: {where}"
                     + (f" from {src['endpoint']}" if src["endpoint"] else ""))
         args = {"repo": src["repo"], "revision": src["revision"], "allow_patterns": spec.allow_patterns,
-                "cache_dir": str(self.paths.hf_hub_cache), "endpoint": src["endpoint"] or None}
+                "ignore_patterns": spec.ignore_patterns, "cache_dir": str(self.paths.hf_hub_cache), "endpoint": src["endpoint"] or None}
         env, _ = system.clean_env()  # no conda/venv PYTHONPATH etc. in the download helper
         env["HF_HOME"] = str(self.paths.hf_home)
         env["HF_HUB_CACHE"] = str(self.paths.hf_hub_cache)
@@ -297,6 +340,51 @@ class ModelManager:
         self._drop_unused_snapshots([old.get("path"), old.get("alias_path")])
         return {**rec, "files": len(picked), "unmatched": unmatched}
 
+    def _download_url(self, m: BackendManifest, spec: ModelSpec, rep: Reporter) -> dict:
+        """One file from a project's own release page, kept only if its SHA-256 is the expected one."""
+        import ssl
+        import urllib.error
+        import urllib.request
+
+        folder = self.paths.models / "files" / m.id / spec.id
+        name = spec.filename or Path(spec.url or "").name
+        dst, tmp = folder / name, folder / (name + ".part")
+        folder.mkdir(parents=True, exist_ok=True)
+        rep.log(f"{spec.title}: {spec.url}")
+        cafile = os.environ.get("SSL_CERT_FILE")
+        if not cafile:
+            try:
+                import certifi
+                cafile = certifi.where()
+            except ImportError:
+                cafile = None
+        digest, done = hashlib.sha256(), 0
+        try:
+            req = urllib.request.Request(spec.url, headers={"User-Agent": "OpenLift-Studio"})
+            with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context(cafile=cafile)) as r, \
+                    open(tmp, "wb") as f:
+                total = int(r.headers.get("Content-Length") or 0) or int(spec.size_gb * 1024**3)
+                while True:
+                    if rep.cancelled.is_set():
+                        raise Cancelled()
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    digest.update(chunk)
+                    done += len(chunk)
+                    rep.progress(min(done / total, 0.999) if total else 0.5,
+                                 f"{spec.title}: {done / 1024**2:.0f} / {total / 1024**2:.0f} MB")
+            if spec.sha256 and digest.hexdigest() != spec.sha256:
+                raise ModelError(f"{spec.title}: the downloaded file is not the expected one (its checksum differs). Try again later.")
+            os.replace(tmp, dst)
+        except (urllib.error.URLError, OSError) as e:
+            raise ModelError(f"{spec.title}: could not download {spec.url} ({getattr(e, 'reason', e)}).", code="network") from None
+        finally:
+            tmp.unlink(missing_ok=True)
+        return {"status": "ready", "kind": "url", "repo": spec.url, "path": str(folder), "commit": digest.hexdigest()[:12],
+                "sha256": digest.hexdigest(), "bytes": done, "completed_at": time.time()}
+
     def _download_adapter(self, m: BackendManifest, spec: ModelSpec, rep: Reporter) -> dict:
         if not self.envs.is_ready(m):
             raise ModelError(f"Install the {m.title} environment first; it downloads these weights itself.", code="env")
@@ -335,6 +423,8 @@ class ModelManager:
         with self._lock:
             rec = self._state.pop(self.key(m.id, spec.id), None) or {}
             self._save()
+        if spec.kind == "url" and rec.get("path") and not any(v.get("path") == rec["path"] for v in self._state.values()):
+            shutil.rmtree(rec["path"], ignore_errors=True)
         if spec.kind != "hf":
             return None
 

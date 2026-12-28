@@ -1,0 +1,99 @@
+{
+  "id": "hunyuan3d",
+  "title": "Image → clean shape (Hunyuan3D 2.1)",
+  "summary": "Tencent's Hunyuan3D 2.1 shape model: smooth surfaces, straight edges and closed bodies from one picture, good for 3D printing, CAD and retopology. Shape only; colours can be painted on with TRELLIS.2. Uses TripoSG's packages, so it installs in a minute.",
+  "category": "3d",
+  "capabilities": [
+    "image-to-3d"
+  ],
+  "compute": [
+    "cuda"
+  ],
+  "min_ram_gb": 16,
+  "recommended_ram_gb": 32,
+  "licence_class": "restricted",
+  "validation": {
+    "status": "untested",
+    "notes": "New in 2.7. Its own code was run here on a CPU with a tiny stand-in model; the real one needs a GPU. Run scripts/gpu_smoke_test.sh more3d to test it on your PC."
+  },
+  "upstream": [
+    {
+      "name": "Hunyuan3D 2.1 (Tencent)",
+      "url": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1",
+      "version": "82920d6",
+      "license": "Tencent Hunyuan 3D 2.1 Community License"
+    },
+    {
+      "name": "BiRefNet",
+      "url": "https://github.com/ZhengPeng7/BiRefNet",
+      "version": "0dcc783",
+      "license": "MIT"
+    }
+  ],
+  "license": "Tencent Hunyuan 3D 2.1 Community License",
+  "license_notes": "Not licensed for use in the EU, the UK and South Korea. Elsewhere commercial use is allowed; above one million monthly users an agreement with Tencent is needed. PartCrafter and TripoSplat (both MIT) are the open alternatives.",
+  "platforms": [
+    "linux"
+  ],
+  "requires_gpu": true,
+  "min_vram_gb": 10,
+  "recommended_vram_gb": 12,
+  "python": "3.10",
+  "approx_install_gb": 0.6,
+  "base": "triposg",
+  "steps": [
+    {
+      "type": "git",
+      "title": "Hunyuan3D 2.1 source (pinned)",
+      "url": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git",
+      "rev": "82920d643c0dc2f7bfd7255f45f62d386edfe60c",
+      "dest": "Hunyuan3D-2.1"
+    },
+    {
+      "type": "git",
+      "title": "BiRefNet source (pinned)",
+      "url": "https://github.com/ZhengPeng7/BiRefNet.git",
+      "rev": "0dcc78392cd6f4b4f67d0d144a8459e1e2060223",
+      "dest": "BiRefNet"
+    },
+    {
+      "type": "pip",
+      "title": "Remaining packages",
+      "no_deps": true,
+      "packages": [
+        "timm==1.0.32",
+        "kornia==0.8.2",
+        "kornia-rs==0.2.0",
+        "accelerate==1.1.1"
+      ]
+    }
+  ],
+  "models": [
+    {
+      "id": "hunyuan3d-shape",
+      "title": "Hunyuan3D 2.1 shape model",
+      "repo": "tencent/Hunyuan3D-2.1",
+      "allow_patterns": [
+        "hunyuan3d-dit-v2-1/*"
+      ],
+      "size_gb": 7.5,
+      "license": "Tencent Hunyuan 3D 2.1 Community License (not for the EU, the UK and South Korea)",
+      "accept_url": "https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1/blob/main/LICENSE"
+    },
+    {
+      "id": "birefnet-general",
+      "title": "BiRefNet: cuts objects out",
+      "kind": "url",
+      "url": "https://github.com/ZhengPeng7/BiRefNet/releases/download/v1/BiRefNet-general-epoch_244.pth",
+      "filename": "BiRefNet-general-epoch_244.pth",
+      "sha256": "11341a6a1c12646627e8d28da025bfec8aad027929d377cbe8fd4759636cc77c",
+      "size_gb": 0.89,
+      "license": "MIT",
+      "description": "Not needed for pictures that already have a transparent background. Shared with the Image and video studio."
+    }
+  ],
+  "verify": "import os, sys; s = os.environ['OPENLIFT_SRC']; sys.path.insert(0, s + '/Hunyuan3D-2.1/hy3dshape'); import torch, timm, kornia; from hy3dshape.pipelines import Hunyuan3DDiTFlowMatchingPipeline; print('torch', torch.__version__, torch.cuda.is_available())",
+  "notes": [
+    "Needs the TripoSG engine, which is installed first when it is missing."
+  ]
+}

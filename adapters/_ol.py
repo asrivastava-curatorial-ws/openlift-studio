@@ -93,6 +93,31 @@ class Spec(dict):
         items = v if isinstance(v, list) else ([v] if v else [])
         return [Path(x) for x in items]
 
+    def picture(self, key: str = "image") -> Path:
+        """The picture a 3D step starts from: the one an earlier step of this job made (a generated picture, an object cut
+        out by name), otherwise the user's own."""
+        made = self.outputs.get("image_path")
+        if made and Path(made).exists():
+            return Path(made)
+        given = self.input_list(key)
+        if not given:
+            fail("Add a picture first.")
+        return given[0]
+
+    def pictures(self, key: str = "image") -> list[Path]:
+        """All pictures a 3D step starts from, in order: those an earlier step of this job made (objects cut out by name,
+        a generated picture), otherwise the user's own."""
+        made = [Path(x) for x in (self.outputs.get("image_paths") or []) if Path(x).exists()]
+        if made:
+            return made
+        one = self.outputs.get("image_path")
+        if one and Path(one).exists():
+            return [Path(one)]
+        given = self.input_list(key)
+        if not given:
+            fail("Add a picture first.")
+        return given
+
     def out_dir(self, name: str = "outputs") -> Path:
         d = self.job_dir / name
         d.mkdir(parents=True, exist_ok=True)
@@ -240,6 +265,14 @@ class StageProgress:
                 progress(pos)
 
 
+def file_name(text: str, default: str = "file", limit: int = 60, space: str = " ") -> str:
+    """A title as a file name: letters of every script with their vowel signs, digits, dots and dashes.
+    (``\\w`` alone drops the vowel signs of Hindi, Kannada and the other Indian scripts.)"""
+    import unicodedata
+    out = "".join(c if unicodedata.category(c)[0] in "LNM" or c in "._-" else " " for c in str(text or ""))
+    return space.join(out.split())[:limit].strip(" .-_") or default
+
+
 def tqdm_fraction(line: str) -> float | None:
     m = TQDM.search(line)
     if m:
@@ -247,6 +280,18 @@ def tqdm_fraction(line: str) -> float | None:
         if b > 0:
             return min(1.0, a / b)
     return None
+
+
+def is_splat_ply(path: Path) -> bool:
+    """A .ply holding 3D Gaussians (f_dc_0 / opacity properties) rather than a mesh or point cloud."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4096)
+    except OSError:
+        return False
+    end = head.find(b"end_header")
+    text = head[: end if end > 0 else len(head)]
+    return b"f_dc_0" in text and b"opacity" in text
 
 
 def write_ply_gaussians(path: Path, means, scales, quats, opacities, sh0, shN=None) -> int:

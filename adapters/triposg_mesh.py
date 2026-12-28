@@ -34,7 +34,7 @@ def main() -> None:
     _ol.progress(0.02, "Loading TripoSG")
     rmbg = BriaRMBG.from_pretrained(spec["models"]["rmbg14"]).to("cuda").eval()
     pipe = TripoSGPipeline.from_pretrained(spec["models"]["triposg"]).to("cuda", torch.float16)
-    image = spec.input_list("image")[0]
+    image = spec.picture()
     _ol.progress(0.1, "Removing background")
     img = prepare_image(str(image), bg_color=np.array([1.0, 1.0, 1.0]), rmbg_net=rmbg)
     del rmbg

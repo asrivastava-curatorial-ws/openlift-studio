@@ -16,8 +16,35 @@
   "recommended_ram_gb": 16,
   "licence_class": "foss",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.3. Built against Chatterbox at commit ab55923c (0.1.7, Multilingual V3 weights) and tested here with a scripted stand-in of its API; the GPU smoke test (`voices` case) is the first real run."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "English narration in a cloned voice",
+        "seconds": 22,
+        "pipelines": [
+          "text_to_speech"
+        ]
+      },
+      {
+        "what": "Hindi narration in a cloned voice",
+        "seconds": 20,
+        "pipelines": [
+          "text_to_speech"
+        ]
+      },
+      {
+        "what": "Voice changer on a video, background kept",
+        "seconds": 17,
+        "pipelines": [
+          "voice_changer"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
@@ -16,6 +17,7 @@ SPLAT_EXT = [".spz", ".splat"]
 AUDIO_EXT = [".mp3", ".wav", ".ogg", ".m4a", ".flac", ".opus"]
 CAD_EXT = [".step", ".stp", ".iges", ".igs", ".brep", ".brp"]
 SUBTITLE_EXT = [".lrc", ".srt", ".vtt"]
+MOTION_EXT = [".bvh"]
 
 
 def is_splat_ply(p: Path) -> bool:
@@ -28,6 +30,28 @@ def is_splat_ply(p: Path) -> bool:
     end = head.find(b"end_header")
     text = head[: end if end > 0 else len(head)]
     return b"f_dc_0" in text and b"opacity" in text
+
+
+def glb_animated(p: Path) -> bool:
+    """A GLB with animations (skins or morph targets that move), which simplifying would break."""
+    try:
+        with open(p, "rb") as f:
+            head = f.read(20)
+            if head[:4] != b"glTF":
+                return False
+            return bool(json.loads(f.read(int.from_bytes(head[12:16], "little"))).get("animations"))
+    except (OSError, ValueError):
+        return False
+
+
+def same_choice(a: Any, v: Any) -> bool:
+    """Is v the choice a? Numbers count as equal however they are written: a browser sends 1.0 as 1."""
+    if str(a) == str(v):
+        return True
+    try:
+        return isinstance(a, (int, float)) and not isinstance(a, bool) and not isinstance(v, bool) and float(a) == float(v)
+    except (TypeError, ValueError):
+        return False
 
 
 @dataclass
@@ -46,6 +70,8 @@ class Param:
     unit: str = ""
     multiline: bool = False             # text: a multi-line box (prompts, descriptions)
     placeholder: str = ""
+    auto_on: str = ""                   # bool: on by default once this engine is installed with a model
+    recommended: bool = False           # bool: worth switching on, said next to it; it stays off until ticked
 
 
 @dataclass
@@ -56,6 +82,10 @@ class InputSpec:
     multiple: bool = False
     required: bool = True
     help: str = ""
+    paint: str = ""                 # this picture can be painted over that other input ("Paint the part")
+    # the order matters: what each place shows, by the value of the parameter ``order_by`` ("" = always this list)
+    order_by: str = ""
+    order_labels: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -73,6 +103,7 @@ class Pipeline:
     workspace: str = "3d"               # 3d | reconstruction | video | cad | character (UI grouping)
     task: str = ""                      # plain-language task for the Home page
     keywords: list[str] = field(default_factory=list)
+    enhance: str = ""                   # kind of prompt the enhancer can improve for this tool ("song", "cad", …)
     _build: Callable | None = None
     _requirements: Callable | None = None
     _validate: Callable | None = None
@@ -99,7 +130,7 @@ class Pipeline:
                     v = v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
                 elif p.type == "choice":
                     allowed = [c["value"] for c in (p.choices or [])]
-                    match = [a for a in allowed if str(a) == str(v)]
+                    match = [a for a in allowed if same_choice(a, v)]
                     if not match:
                         raise StepError(f"{p.label}: {v!r} is not one of {allowed}")
                     v = match[0]
@@ -175,6 +206,8 @@ def classify(p: Path) -> str:
         return "cad"
     if ext in SUBTITLE_EXT:
         return "subtitles"
+    if ext in MOTION_EXT:
+        return "motion"
     return "unknown"
 
 
@@ -185,6 +218,48 @@ def _items(inputs: dict, key: str) -> list[str]:
 
 def C(*pairs: tuple[Any, str]) -> list[dict]:
     return [{"value": v, "label": l} for v, l in pairs]
+
+
+# ------------------------------------------------------------------ local language models and the prompt enhancer
+LLM_FOR = {  # best first; "Automatic" uses the first one that is downloaded
+    "code": ["qwen36-35b", "gemma4-12b", "qwen25-coder-14b", "qwen25-coder-7b"],
+    "write": ["gemma4-12b", "qwen36-35b", "qwen25-coder-14b", "qwen25-coder-7b"],
+}
+LLM_CHOICES = C(("auto", "Automatic: the best one downloaded"),
+                ("gemma4-12b", "Gemma 4 12B: all-rounder, fits 12–16 GB GPUs"),
+                ("qwen36-35b", "Qwen3.6 35B: best for CAD and drawings, 16 GB GPU + 32 GB RAM"),
+                ("qwen25-coder-14b", "Qwen2.5-Coder 14B (older)"), ("qwen25-coder-7b", "Qwen2.5-Coder 7B (older, small)"))
+
+
+def llm_models(choice: str | None, skill: str) -> list[str]:
+    """Models a step needs: the chosen one, or for "auto" any one of the skill's list."""
+    return ["|".join(LLM_FOR[skill])] if choice in (None, "", "auto") else [choice]
+
+
+def enhance_params(what: str, recommended: bool = False, own_model: bool = False) -> list[Param]:
+    """‘Improve my prompt first’, for every tool that takes a description. Off until ticked; the tick is remembered."""
+    out = [Param("enhance", "Improve my prompt first", "bool", False, recommended=recommended,
+                 help=f"Optional. Before anything is made, a local AI turns your words into {what}. "
+                      + ("Recommended for short descriptions. " if recommended else "")
+                      + "You can read the result with the other files, or use ✨ Improve now to see and change it first.")]
+    if not own_model:
+        out.append(Param("llm_model", "Writing model", "choice", "auto", choices=LLM_CHOICES, advanced=True,
+                         visible_if={"enhance": [True]}))
+    return out
+
+
+def enhance_steps(kind: str, params: dict, title: str = "Improve the prompt (local AI)") -> list[StepSpec]:
+    if not params.get("enhance"):
+        return []
+    choice = params.get("llm_model") or params.get("model") or "auto"
+    if choice not in {c["value"] for c in LLM_CHOICES}:
+        choice = "auto"
+    return [StepSpec("enhance", title, "llm", "enhance_prompt", {"enhance_kind": kind, "llm_model": choice}, weight=0.6,
+                     models=llm_models(choice, "code" if kind in ("cad", "svg") else "write"))]
+
+
+def enhance_reqs(kind: str, params: dict) -> list[tuple[str, list[str]]]:
+    return [("llm", s.models) for s in enhance_steps(kind, params)]
 
 
 # ------------------------------------------------------------------ shared params
@@ -378,6 +453,19 @@ PHOTOS_TO_SPLAT = Pipeline(
 )
 
 
+# ------------------------------------------------------------------ one object out of a busy photo, for every image → 3D tool
+PICK = Param("pick", "Which object", "text", "", placeholder="only for busy photos, e.g. the brass lamp",
+             help="Leave it empty when the picture shows one object. Otherwise write its name: it is found and cut out first "
+                  "(needs the Image and video studio).")
+
+
+def pick_first(params: dict) -> list[StepSpec]:
+    if not str(params.get("pick") or "").strip():
+        return []
+    return [StepSpec("pick", "Cut the object out", "diffusion", "object_cutout", {}, weight=0.6,
+                     models=["grounding-dino", "sam2", "birefnet-general"])]
+
+
 # ------------------------------------------------------------------ 2. image -> mesh (TRELLIS.2)
 def _trellis_models(params: dict) -> list[str]:
     models = ["trellis2-4b", "trellis-ss-decoder", "dinov3-vitl16"]
@@ -391,15 +479,15 @@ def _trellis_models(params: dict) -> list[str]:
 
 
 def _mesh_build(inputs: dict, params: dict) -> list[StepSpec]:
-    steps = [StepSpec("generate", "Generate textured mesh (TRELLIS.2)", "trellis2", "trellis2_mesh", {},
-                      weight=6, models=_trellis_models(params))]
+    steps = pick_first(params) + [StepSpec("generate", "Generate textured mesh (TRELLIS.2)", "trellis2", "trellis2_mesh", {},
+                                           weight=6, models=_trellis_models(params))]
     if params["export_cad"]:
         steps.append(cad_step(params))
     return steps + game_steps(params)
 
 
 def _mesh_req(inputs, params):
-    req = [("trellis2", _trellis_models(params))]
+    req = reqs_of(pick_first(params)) + [("trellis2", _trellis_models(params))]
     if params["export_cad"]:
         req.append(("cad", []))
     return req + game_reqs(params)
@@ -410,8 +498,9 @@ IMAGE_TO_MESH = Pipeline(
     id="image_to_mesh", title="Image → textured 3D mesh (TRELLIS.2)", group="Generate from one image", icon="shapes",
     description="Generates a PBR-textured 3D model (GLB) from a single photo or drawing. The hidden sides are imagined "
                 "by the model, so use it for props, replicas and visualisation rather than measurement.",
-    inputs=[InputSpec("image", "Image", ["image"], help="One object, plain background works best. PNG with transparency is used as-is.")],
+    inputs=[InputSpec("image", "Image", ["image"], help="One object, plain background works best. PNG with transparency is used as-is. This engine works from one picture. Several photos of the same object: Image → 3D, true to the picture (Pixal3D) takes up to four; Capture & Reconstruct → Photos / video → Gaussian splat takes 20 or more.")],
     params=[
+        PICK,
         Param("resolution", "Resolution", "choice", "512",
               choices=C(("512", "512³ — fits 12–16 GB (recommended)"), ("1024_cascade", "1024³ cascade — needs ~24 GB"),
                         ("1536_cascade", "1536³ cascade — needs 40 GB+"))),
@@ -436,8 +525,9 @@ IMAGE_TO_SPLAT = Pipeline(
     workspace='3d', task='Make a 3D splat from one picture', keywords=['splat', 'triposplat', 'gaussian'],
     id="image_to_splat", title="Image → Gaussian splat (TripoSplat)", group="Generate from one image", icon="sparkles",
     description="Turns one image into a 3D Gaussian splat with a chosen splat count. Fast and light (~10 GB VRAM).",
-    inputs=[InputSpec("image", "Image", ["image"])],
+    inputs=[InputSpec("image", "Image", ["image"], help="This engine works from one picture. Several photos of the same object: Image → 3D, true to the picture (Pixal3D) takes up to four; Capture & Reconstruct → Photos / video → Gaussian splat takes 20 or more.")],
     params=[
+        PICK,
         Param("num_gaussians", "Splat count", "choice", 131072,
               choices=C((32768, "32k (light, web)"), (65536, "65k"), (131072, "131k (balanced)"), (262144, "262k (max detail)"))),
         Param("steps", "Sampling steps", "int", 20, min=5, max=50),
@@ -445,9 +535,9 @@ IMAGE_TO_SPLAT = Pipeline(
         Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
     ],
     outputs="splat.ply + splat.splat",
-    _build=lambda inputs, params: [StepSpec("generate", "Generate splat (TripoSplat)", "triposplat", "triposplat_run", {},
-                                            weight=3, models=["triposplat"])],
-    _requirements=lambda inputs, params: [("triposplat", ["triposplat"])],
+    _build=lambda inputs, params: pick_first(params) + [
+        StepSpec("generate", "Generate splat (TripoSplat)", "triposplat", "triposplat_run", {}, weight=3, models=["triposplat"])],
+    _requirements=lambda inputs, params: reqs_of(pick_first(params)) + [("triposplat", ["triposplat"])],
 )
 
 
@@ -587,7 +677,7 @@ PARAMETRIC_CAD = Pipeline(
     description="Writes editable CadQuery Python code (sketches, extrusions, holes) that rebuilds a mechanical part, "
                 "plus STEP/STL. From an image, TRELLIS.2 first makes a mesh. Works for simple engineered parts, "
                 "not for organic shapes.",
-    inputs=[InputSpec("source", "Mesh or image of the part", ["mesh", "image"])],
+    inputs=[InputSpec("source", "Mesh or image of the part", ["mesh", "image"], help="One mesh or one picture. Several photos or drawings of a part: Text → CAD part reads up to four beside your description.")],
     params=[
         Param("candidates", "Candidates to try", "int", 4, min=1, max=12,
               help="Several programs are sampled; the one whose solid best matches the input shape is kept."),
@@ -606,21 +696,33 @@ def _tripo_models_tex() -> list[str]:
     return ["trellis2-4b", "trellis-ss-decoder", "dinov3-vitl16", "birefnet", "trellis2-texturing"]
 
 
+def paint_steps(params: dict) -> list[StepSpec]:
+    """Colours for a shape-only model, painted by TRELLIS.2 from the same picture."""
+    if params.get("texture") != "trellis2":
+        return []
+    return [StepSpec("texture", "Paint PBR texture (TRELLIS.2)", "trellis2", "trellis2_texture", {}, weight=3, models=_tripo_models_tex())]
+
+
+PAINT = [
+    Param("texture", "Texture", "choice", "none",
+          choices=C(("none", "None — geometry only (best for printing/CAD)"), ("trellis2", "PBR texture by TRELLIS.2"))),
+    Param("texture_size", "Texture size", "choice", 2048, choices=C((1024, "1024"), (2048, "2048"), (4096, "4096")),
+          visible_if={"texture": ["trellis2"]}),
+    Param("texture_resolution", "Texturing resolution", "choice", 512, visible_if={"texture": ["trellis2"]},
+          choices=C((512, "512 — fits 12–16 GB"), (1024, "1024 — needs ~24 GB"))),
+]
+
+
 def _tripo_build(inputs, params):
-    steps = [StepSpec("shape", "Generate detailed shape (TripoSG)", "triposg", "triposg_mesh", {}, weight=3,
-                      models=["triposg", "rmbg14"])]
-    if params["texture"] == "trellis2":
-        steps.append(StepSpec("texture", "Paint PBR texture (TRELLIS.2)", "trellis2", "trellis2_texture", {}, weight=3,
-                              models=_tripo_models_tex()))
+    steps = pick_first(params) + [StepSpec("shape", "Generate detailed shape (TripoSG)", "triposg", "triposg_mesh", {}, weight=3,
+                                           models=["triposg", "rmbg14"])] + paint_steps(params)
     if params["export_cad"]:
         steps.append(cad_step(params))
     return steps + game_steps(params)
 
 
 def _tripo_req(inputs, params):
-    req = [("triposg", ["triposg", "rmbg14"])]
-    if params["texture"] == "trellis2":
-        req.append(("trellis2", _tripo_models_tex()))
+    req = reqs_of(pick_first(params)) + [("triposg", ["triposg", "rmbg14"])] + reqs_of(paint_steps(params))
     if params["export_cad"]:
         req.append(("cad", []))
     return req + game_reqs(params)
@@ -632,15 +734,11 @@ IMAGE_TO_MESH_TRIPO = Pipeline(
     icon="diamond",
     description="Tripo's open-source TripoSG model: crisp, high-detail geometry from one image (8 GB VRAM). "
                 "Optionally painted with PBR textures by TRELLIS.2, exported to CAD or packaged for game engines.",
-    inputs=[InputSpec("image", "Image", ["image"], help="One object; transparent PNGs skip background removal.")],
+    inputs=[InputSpec("image", "Image", ["image"], help="One object; transparent PNGs skip background removal. This engine works from one picture. Several photos of the same object: Image → 3D, true to the picture (Pixal3D) takes up to four; Capture & Reconstruct → Photos / video → Gaussian splat takes 20 or more.")],
     params=[
+        PICK,
         Param("tsg_faces", "Max triangles", "int", 200_000, min=2_000, max=2_000_000, step=2_000),
-        Param("texture", "Texture", "choice", "none",
-              choices=C(("none", "None — geometry only (best for printing/CAD)"), ("trellis2", "PBR texture by TRELLIS.2"))),
-        Param("texture_size", "Texture size", "choice", 2048, choices=C((1024, "1024"), (2048, "2048"), (4096, "4096")),
-              visible_if={"texture": ["trellis2"]}),
-        Param("texture_resolution", "Texturing resolution", "choice", 512, visible_if={"texture": ["trellis2"]},
-              choices=C((512, "512 — fits 12–16 GB"), (1024, "1024 — needs ~24 GB"))),
+        *PAINT,
         Param("steps", "Sampling steps", "int", 50, min=10, max=100, advanced=True),
         Param("guidance_scale", "Guidance", "float", 7.0, min=1.0, max=15.0, step=0.5, advanced=True),
         Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
@@ -701,15 +799,16 @@ GAME_READY = Pipeline(
 
 
 # ------------------------------------------------------------------ 11. text -> CAD
-LLM_LAYERS = {"qwen25-coder-7b": 28, "qwen25-coder-14b": 48}
-
-
 def _text_cad_build(inputs, params):
-    return [StepSpec("write", "Write and check the CAD program (local AI)", "llm", "text_to_cad",
-                     {"model_layers": LLM_LAYERS.get(params["model"], 48)}, weight=4, models=[params["model"]])]
+    return enhance_steps("cad", params, "Write a full specification (local AI)") + [
+        StepSpec("write", "Write, build and check the CAD program (local AI)", "llm", "text_to_cad", {}, weight=4,
+                 models=llm_models(params["model"], "code"))]
 
 
 def _text_cad_validate(inputs, params):
+    refs = inputs.get("references") or []
+    if len(refs if isinstance(refs, list) else [refs]) > 4:
+        raise StepError("Text → CAD takes up to four reference pictures.")
     if len(str(params.get("prompt") or "").strip()) < 8:
         raise StepError("Describe the part: its shape, main dimensions in millimetres and features such as holes.")
 
@@ -719,22 +818,31 @@ TEXT_TO_CAD = Pipeline(
     keywords=["text to cad", "describe", "prompt", "cadquery", "llm", "ai", "design", "part", "bracket"],
     id="text_to_cad", title="Text → CAD part (local AI)", group="CAD", icon="text",
     experimental=True,
-    description="Describe a part with its dimensions. A local coding model (Qwen2.5-Coder on llama.cpp) writes an "
-                "editable CadQuery program; OpenLift builds and checks it, sends any error back for a fix, and "
-                "exports STEP and STL in millimetres. Best for engineered parts (plates, brackets, bushings, "
-                "enclosures), not organic shapes.",
-    inputs=[],
+    description="Describe a part with its dimensions. A local language model writes an editable CadQuery program; "
+                "OpenLift builds it, measures it, compares size, holes and shape with your description, sends what "
+                "is wrong back for a fix, and keeps the part that matches best. STEP and STL in millimetres. Best for "
+                "engineered parts (plates, brackets, shafts, pulleys, enclosures), not organic shapes.",
+    enhance="cad",
+    inputs=[InputSpec("references", "Photos or drawings (optional)", ["image"], multiple=True, required=False,
+                      help="Up to four photos, sketches or dimensioned drawings of the part. Models that can see (Gemma 4, "
+                           "Qwen3.6) read them before writing and compare the finished part with them. Your description "
+                           "still decides the sizes.")],
     params=[
         Param("prompt", "Describe the part", "text", "", multiline=True,
               placeholder="e.g. A mounting plate 120 × 80 × 6 mm with a 2 mm chamfer on the outer edges, four 6.5 mm "
                           "holes 10 mm in from each corner and a 40 mm hole in the middle.",
               help="Give the overall shape first, then each feature with its size and position. Millimetres."),
-        Param("model", "Model", "choice", "qwen25-coder-7b",
-              choices=C(("qwen25-coder-7b", "Qwen2.5-Coder 7B: fast, about 6 GB of GPU memory"),
-                        ("qwen25-coder-14b", "Qwen2.5-Coder 14B: better for complex parts, about 11 GB")),
-              help="Both run offline. Without a suitable GPU they run on the CPU (slower)."),
-        Param("attempts", "Attempts to fix errors", "int", 4, min=1, max=8,
-              help="When a program fails to build, the error is sent back to the model for a fix."),
+        *enhance_params("a complete specification: every size, position and edge, with the values it had to assume",
+                        recommended=True, own_model=True),
+        Param("model", "Model", "choice", "auto", choices=LLM_CHOICES,
+              help="All run offline. Larger models make clearly better parts: download Qwen3.6 35B in Engines if this "
+                   "PC has a 16 GB GPU and 32 GB of RAM."),
+        Param("attempts", "Attempts", "int", 4, min=1, max=8,
+              help="What fails to build or does not match the description goes back to the model for a fix."),
+        Param("verify", "Check the part against the description", "bool", True, advanced=True,
+              help="Measures size, holes and round outsides, and lets models with vision look at the part."),
+        Param("think", "Let the model reason first", "bool", True, advanced=True,
+              help="Slower and more reliable (Gemma 4 and Qwen3.6)."),
         Param("temperature", "Creativity", "float", 0.2, min=0.0, max=1.0, step=0.05, advanced=True,
               help="Low values give steadier, more literal programs."),
         Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
@@ -742,9 +850,10 @@ TEXT_TO_CAD = Pipeline(
     ],
     outputs="part.py (CadQuery, editable), part.step, part.stl + the attempts log",
     notes=["Check critical dimensions before manufacturing: the model can misread a description.",
-           "Qwen2.5-Coder weights are Apache-2.0; llama.cpp is MIT."],
+           "‘Match’ in the results says how much of the description was found on the part.",
+           "All the models are Apache-2.0; llama.cpp is MIT."],
     _build=_text_cad_build,
-    _requirements=lambda inputs, params: [("llm", [params["model"]]), ("cad", [])],
+    _requirements=lambda inputs, params: [("llm", llm_models(params["model"], "code")), ("cad", [])],
     _validate=_text_cad_validate,
 )
 
@@ -840,7 +949,9 @@ def _exhibit_kind(inputs: dict) -> str:
 def _exhibit_build(inputs: dict, params: dict) -> list[StepSpec]:
     steps = []
     kind = _exhibit_kind(inputs)
-    if params["prepare"] and kind == "mesh":
+    items = _items(inputs, "model")
+    moving = kind == "mesh" and bool(items) and glb_animated(Path(items[0]))    # packaged as it is: it plays in a loop
+    if params["prepare"] and kind == "mesh" and not moving:
         steps.append(StepSpec("optimise", "Optimise the model", "cad", "scan_optimise", {"lods": 0}, weight=2))
         src = "mesh_path"
     elif params["prepare"] and kind == "splat":
@@ -964,6 +1075,17 @@ ARCHIVE = Pipeline(
 
 
 # ------------------------------------------------------------------ graphics
+OMNISVG = ["omnisvg-8b", "omnisvg-base"]
+
+
+def _text_svg_build(inputs: dict, params: dict) -> list[StepSpec]:
+    if params["model"] == "omnisvg":
+        return enhance_steps("svg", params) + [StepSpec("draw", "Draw the SVG (OmniSVG)", "diffusion", "omnisvg_draw", {}, weight=3,
+                                                        models=["safety-check", *OMNISVG])]
+    return enhance_steps("svg", params) + [StepSpec("draw", "Draw the SVG", "llm", "text_to_svg", {}, weight=3,
+                                                    models=llm_models(params["model"], "code"))]
+
+
 TEXT_TO_SVG = Pipeline(
     workspace="graphics", task="Draw an editable vector graphic from a description",
     keywords=["svg", "vector", "coreldraw", "corel", "inkscape", "illustrator", "icon", "logo", "sign", "label",
@@ -983,48 +1105,59 @@ TEXT_TO_SVG = Pipeline(
         Param("width_mm", "Print width", "float", 0.0, min=0.0, max=10_000, step=1, unit="mm",
               help="0 = no physical size. With a width and height, CorelDRAW opens it at that size."),
         Param("height_mm", "Print height", "float", 0.0, min=0.0, max=10_000, step=1, unit="mm"),
-        Param("model", "Model", "choice", "qwen25-coder-7b",
-              choices=C(("qwen25-coder-7b", "Qwen2.5-Coder 7B: fast, about 6 GB"),
-                        ("qwen25-coder-14b", "Qwen2.5-Coder 14B: better drawings, about 10 GB"))),
-        Param("attempts", "Attempts", "int", 3, min=1, max=8, advanced=True),
-        Param("temperature", "Creativity", "float", 0.3, min=0.0, max=1.2, step=0.05, advanced=True),
+        *enhance_params("clear drawing instructions with shapes, places and colours", own_model=True),
+        Param("model", "Drawn by", "choice", "auto",
+              choices=LLM_CHOICES + C(("omnisvg", "OmniSVG 8B: icons and small illustrations as free shapes, no writing"))),
+        Param("versions", "Versions", "int", 4, min=1, max=8, visible_if={"model": ["omnisvg"]}),
+        Param("attempts", "Attempts", "int", 3, min=1, max=8, advanced=True, visible_if={"model": [c["value"] for c in LLM_CHOICES]}),
+        Param("temperature", "Creativity", "float", 0.3, min=0.0, max=1.2, step=0.05, advanced=True,
+              visible_if={"model": [c["value"] for c in LLM_CHOICES]}),
         Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
     ],
     outputs="<name>.svg (plain SVG 1.1) + the attempts log",
     notes=["Best for flat graphics: icons, signage, labels, diagrams. For painterly pictures, trace an image with "
            "Image → SVG.", "Text stays text: install the fonts it names (Arial, Noto Sans Devanagari / Kannada) on "
            "the PC that edits it."],
-    _build=lambda inputs, params: [StepSpec("draw", "Draw the SVG", "llm", "text_to_svg",
-                                            {"model_layers": LLM_LAYERS[params["model"]]}, weight=3, models=[params["model"]])],
-    _requirements=lambda inputs, params: [("llm", [params["model"]])],
+    enhance="svg",
+    _build=_text_svg_build, _requirements=lambda inputs, params: reqs_of(_text_svg_build(inputs, params)),
     _validate=lambda inputs, params: _need_prompt(params, 6, "Describe the graphic: what it shows, colours and any text."),
 )
 
 
+def _image_svg_build(inputs: dict, params: dict) -> list[StepSpec]:
+    if params["method"] == "redraw":
+        return [StepSpec("draw", "Draw it again (OmniSVG)", "diffusion", "omnisvg_draw", {}, weight=3, models=OMNISVG)]
+    return [StepSpec("trace", "Trace to SVG", "vector", "image_to_svg", {}, weight=1)]
+
+
 IMAGE_TO_SVG = Pipeline(
-    workspace="graphics", task="Trace a picture into editable vector shapes",
-    keywords=["svg", "vector", "trace", "vectorise", "vectorize", "coreldraw", "logo", "scan", "vtracer"],
-    id="image_to_svg", title="Image → SVG (trace)", group="Graphics", icon="wand",
-    description="Traces logos, scans, drawings or generated pictures into editable colour shapes (SVG) with VTracer. "
-                "CorelDRAW, Inkscape and Illustrator open the result with every shape editable.",
-    inputs=[InputSpec("image", "Pictures", ["image"], multiple=True, help="PNG, JPEG, WebP… one SVG each")],
+    workspace="graphics", task="Turn a picture into editable vector shapes",
+    keywords=["svg", "vector", "trace", "vectorise", "vectorize", "coreldraw", "logo", "scan", "vtracer", "omnisvg", "redraw"],
+    id="image_to_svg", title="Image → SVG (trace or redraw)", group="Graphics", icon="wand",
+    description="Trace follows logos, scans and drawings exactly (VTracer, any PC). Redraw looks at the picture and draws it again with "
+                "a few dozen clean shapes (OmniSVG, GPU), good for icons and simple illustrations. CorelDRAW, Inkscape and Illustrator "
+                "open both with every shape editable.",
+    inputs=[InputSpec("image", "Pictures", ["image"], multiple=True, help="PNG, JPEG, WebP…")],
     params=[
-        Param("preset", "Style", "choice", "logo",
+        Param("method", "How", "choice", "trace",
+              choices=C(("trace", "Trace: exact outlines (VTracer)"), ("redraw", "Redraw: few clean shapes (OmniSVG 8B)"))),
+        Param("preset", "Style", "choice", "logo", visible_if={"method": ["trace"]},
               choices=C(("logo", "Logo / flat art (few colours)"), ("illustration", "Illustration (more colours)"),
                         ("photo", "Photo (detailed, many shapes)"), ("lineart", "Line art (black and white)"))),
-        Param("colors", "Colours (0 = style default)", "int", 0, min=0, max=256),
+        Param("colors", "Colours (0 = style default)", "int", 0, min=0, max=256, visible_if={"method": ["trace"]}),
+        Param("versions", "Versions", "int", 4, min=1, max=8, visible_if={"method": ["redraw"]}, help="The most alike comes first."),
         Param("width_mm", "Print width", "float", 0.0, min=0.0, max=10_000, step=1, unit="mm",
               help="0 = pixel size. With a width, CorelDRAW opens it at that size (height follows the picture)."),
-        Param("speckle", "Ignore specks smaller than", "int", 0, min=0, max=128, unit="px", advanced=True,
+        Param("speckle", "Ignore specks smaller than", "int", 0, min=0, max=128, unit="px", advanced=True, visible_if={"method": ["trace"]},
               help="0 = style default."),
-        Param("smooth", "Smooth curves", "bool", True, advanced=True),
-        Param("max_size", "Trace at most", "int", 2000, min=256, max=8000, unit="px", advanced=True),
+        Param("smooth", "Smooth curves", "bool", True, advanced=True, visible_if={"method": ["trace"]}),
+        Param("max_size", "Trace at most", "int", 2000, min=256, max=8000, unit="px", advanced=True, visible_if={"method": ["trace"]}),
+        Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True, visible_if={"method": ["redraw"]}),
     ],
-    outputs="<name>.svg per picture",
-    _build=lambda inputs, params: [StepSpec("trace", "Trace to SVG", "vector", "image_to_svg", {}, weight=1)],
-    _requirements=lambda inputs, params: [("vector", [])],
+    outputs="<name>.svg per picture (Redraw: several versions)",
+    notes=["Redraw leaves photos of people alone; Trace works on any picture."],
+    _build=_image_svg_build, _requirements=lambda inputs, params: reqs_of(_image_svg_build(inputs, params)),
 )
-
 
 
 # ------------------------------------------------------------------ audio: songs (ACE-Step 1.5)
@@ -1049,9 +1182,11 @@ def song_common(edit: bool = False) -> list[Param]:
         Param("language", "Vocal language", "choice", "auto", choices=SONG_LANGS, help=LANG_HELP,
               visible_if=None if edit else {"mode": ["describe", "lyrics"]}),
         Param("variants", "Versions", "int", 2, min=1, max=4, help="Made together, to pick the best one."),
-        Param("model", "Model", "choice", "turbo",
-              choices=C(("turbo", "Standard (2B turbo): fast"),
-                        ("xl-turbo", "XL (4B turbo): higher quality; an extra 18.8 GB download"))),
+        Param("model", "Quality", "choice", "auto",
+              choices=C(("auto", "Automatic: the best one downloaded"), ("turbo", "Standard (2B, 8 steps): fast"),
+                        ("xl-turbo", "XL turbo (4B, 8 steps): richer sound"),
+                        ("xl-sft", "XL SFT (4B, 50 steps): best, several times slower")),
+              help="The XL models are extra downloads (about 19 GB each) in Engines → ACE-Step."),
         Param("format", "File", "choice", "wav",
               choices=C(("wav", "WAV 16-bit (for editing)"), ("flac", "FLAC (lossless, smaller)"),
                         ("mp3", "MP3 320 kbps (to share)"))),
@@ -1066,16 +1201,22 @@ def song_common(edit: bool = False) -> list[Param]:
 
 
 def _song_models(params: dict) -> list[str]:
-    return (["acestep-main"] + (["acestep-xl-turbo"] if params.get("model") == "xl-turbo" else [])
-            + (["acestep-lm-0.6b"] if params.get("planner") == "small" else []))
+    return (["acestep-main"] + ([f"acestep-{params['model']}"] if str(params.get("model")).startswith("xl") else [])
+            + (["acestep-lm-0.6b"] if params.get("planner") == "small" else [])
+            + (["acestep-lm-4b"] if params.get("planner") == "large" else []))
+
+
+def _song_optional(params: dict) -> list[str]:
+    return ["acestep-xl-sft", "acestep-xl-turbo"] if params.get("model") == "auto" else []
 
 
 def _validate_song(inputs: dict, params: dict) -> None:
     mode = params.get("mode")
     if mode == "describe":
         _need_prompt(params, 10, "Describe the song: what it is about, its mood and style.")
-        if params.get("planner") == "off":
-            raise StepError("A song from a description needs the planner: choose a planner, or give your own lyrics.")
+        if params.get("planner") == "off" and not params.get("enhance"):
+            raise StepError("A song from a description needs the planner or the prompt enhancer: choose one, or give "
+                            "your own lyrics.")
     elif mode == "lyrics":
         if len(str(params.get("lyrics") or "").strip()) < 10:
             raise StepError("Add the lyrics (mark the parts with [Verse], [Chorus]…), or choose another way to make it.")
@@ -1092,8 +1233,11 @@ TEXT_TO_SONG = Pipeline(
     description="Songs with vocals, or instrumentals, made on this PC: describe the song and a local model writes the "
                 "lyrics, or give your own lyrics and a style. Several versions to pick from, each with timed lyrics. "
                 "ACE-Step 1.5 is MIT-licensed and its makers allow commercial use of the music.",
-    inputs=[InputSpec("style", "House style (optional)", ["folder"], required=False,
+    inputs=[InputSpec("reference", "Reference track (optional)", ["audio"], required=False,
+                      help="Its sound, instruments and mood guide the new song; its melody is not copied"),
+            InputSpec("style", "House style (optional)", ["folder"], required=False,
                       help="A style learned with Songs → House style (its folder holds style.json)")],
+    enhance="song",
     params=[
         Param("mode", "Make it from", "choice", "describe",
               choices=C(("describe", "A description (a local model writes the lyrics)"),
@@ -1105,6 +1249,8 @@ TEXT_TO_SONG = Pipeline(
         Param("lyrics", "Lyrics", "text", "", multiline=True, visible_if={"mode": ["lyrics"]},
               placeholder="[Verse]\n…\n[Chorus]\n…",
               help="Mark the parts with [Verse], [Chorus], [Bridge]… Up to about 4,000 characters."),
+        *enhance_params("a full song: real lyrics with verses, chorus and bridge, a producer's style note, tempo and key",
+                        recommended=True),
         Param("duration", "Length", "int", 0, min=0, max=600, step=5, unit="s",
               help="0 = automatic (from the lyrics). Up to 8 minutes on most GPUs."),
     ] + song_common() + [
@@ -1113,7 +1259,7 @@ TEXT_TO_SONG = Pipeline(
         Param("time_signature", "Time signature", "choice", "auto", advanced=True,
               choices=C(("auto", "Automatic"), ("4", "4/4"), ("3", "3/4"), ("6", "6/8"), ("2", "2/4"))),
         Param("planner", "Planner", "choice", "auto", advanced=True,
-              choices=C(("auto", "1.7B (comes with the weights)"),
+              choices=C(("auto", "1.7B (comes with the weights)"), ("large", "4B, best (download it in Engines)"),
                         ("small", "0.6B, for 6–12 GB GPUs (download it in Engines)"), ("off", "None (faster)")),
               help="ACE-Step's planner model writes lyrics from a description and chooses tempo, key and structure."),
         Param("creativity", "Planner creativity", "float", 0.85, min=0.0, max=2.0, step=0.05, advanced=True),
@@ -1123,10 +1269,12 @@ TEXT_TO_SONG = Pipeline(
     outputs="songs/<name>-<n>.wav (or .flac / .mp3) with <name>-<n>.lrc timed lyrics and <name>-<n>.json "
             "(how it was made: style, lyrics, tempo, key, seed)",
     notes=["Check a song does not closely imitate an existing one before you publish it.",
+           "Versions are listed with the most clearly sung one first.",
            "Edit a version with Song editing: restyle it, redo a section or extend it."],
-    _build=lambda inputs, params: [StepSpec("compose", "Make the song", "acestep", "song", {"task": "text2music"},
-                                            weight=1, models=_song_models(params))],
-    _requirements=lambda inputs, params: [("acestep", _song_models(params))],
+    _build=lambda inputs, params: enhance_steps("song", params, "Write the song (local AI)") + [
+        StepSpec("compose", "Make the song", "acestep", "song", {"task": "text2music"}, weight=1,
+                 models=_song_models(params), optional=_song_optional(params))],
+    _requirements=lambda inputs, params: enhance_reqs("song", params) + [("acestep", _song_models(params))],
     _validate=_validate_song,
 )
 
@@ -1165,7 +1313,7 @@ SONG_EDIT = Pipeline(
     ] + song_common(edit=True),
     outputs="songs/<name>-<n>.wav (or .flac / .mp3), with timed lyrics and how it was made",
     _build=lambda inputs, params: [StepSpec("edit", "Change the song", "acestep", "song", {"task": params["edit"]},
-                                            weight=1, models=_song_models(params))],
+                                            weight=1, models=_song_models(params), optional=_song_optional(params))],
     _requirements=lambda inputs, params: [("acestep", _song_models(params))],
     _validate=_validate_song_edit,
 )
@@ -1706,10 +1854,1013 @@ VOICE_CHANGER = Pipeline(
                                           else []) + [("chatterbox", ["chatterbox-multilingual"])],
 )
 
+# ------------------------------------------------------------------ pictures
+# "auto" takes whatever is downloaded; the first id is the one offered for download when nothing is there
+QWEN_PARTS = ["qwen-image-2512", "qwen-image-base", "qwen-image-lightning"]
+QWEN_EDIT_PARTS = ["qwen-image-edit-2511", "qwen-image-base", "qwen-image-edit-base", "qwen-image-edit-lightning"]
+IMAGE_MODEL_FILES = {"klein": ["flux2-klein-4b"], "zimage": ["z-image-turbo"], "qwen": QWEN_PARTS, "qwen-edit": QWEN_EDIT_PARTS}
+IMAGE_STYLES = C(("none", "As described"), ("photo", "Photograph"), ("museum", "Museum illustration"), ("watercolour", "Watercolour"),
+                 ("oil", "Oil painting"), ("flat", "Flat vector look"), ("isometric", "Isometric"), ("3d", "Soft 3D render"),
+                 ("comic", "Comic"), ("line", "Ink drawing"), ("blueprint", "Blueprint"), ("poster", "Vintage poster"))
+RATIOS = C(("1:1", "Square 1:1"), ("4:3", "4:3"), ("3:2", "3:2"), ("16:9", "Wide 16:9"), ("21:9", "Very wide 21:9"),
+           ("3:4", "Portrait 3:4"), ("2:3", "Portrait 2:3"), ("9:16", "Phone 9:16"), ("A4 portrait", "A4 portrait"),
+           ("A4 landscape", "A4 landscape"))
+SEED = Param("seed", "Seed", "int", -1, min=-1, max=2**31 - 1, advanced=True, help="−1 = a new one each time; the same number repeats a result.")
+
+
+def image_models(choice: str, edit: bool = False, panorama: bool = False) -> dict:
+    """models / optional of a step that paints with the chosen image model."""
+    if panorama:
+        return {"models": ["safety-check", *QWEN_PARTS, "qwen-360"]}
+    if choice != "auto":
+        return {"models": ["safety-check", *IMAGE_MODEL_FILES[choice]]}
+    if edit:
+        return {"models": ["safety-check", "flux2-klein-4b|qwen-image-edit-2511"], "optional": ["flux2-klein-4b", *QWEN_EDIT_PARTS]}
+    return {"models": ["safety-check", "flux2-klein-4b|z-image-turbo|qwen-image-2512"],
+            "optional": ["flux2-klein-4b", "z-image-turbo", *QWEN_PARTS]}
+
+
+def reqs_of(steps: list[StepSpec]) -> list[tuple[str, list[str]]]:
+    """Requirements straight from the steps, so the two can never disagree."""
+    return [(s.backend, s.models) for s in steps if s.backend]
+
+
+def upscale_after(params: dict) -> list[StepSpec]:
+    f = int(params.get("upscale") or 0)
+    if f < 2:
+        return []
+    kind = "drawing" if params.get("style") in ("flat", "comic", "line", "blueprint", "poster") else "photo"
+    return [StepSpec("upscale", f"Enlarge {f}×", "diffusion", "image_upscale", {"factor": f, "kind": kind}, weight=0.4,
+                     models=["realesrgan-anime" if kind == "drawing" else "realesrgan-x4plus"])]
+
+
+UPSCALE = Param("upscale", "Enlarge afterwards", "choice", 0, advanced=True,
+                choices=C((0, "No"), (2, "2×"), (4, "4×, for large prints")))
+
+
+def _text_image_build(inputs: dict, params: dict) -> list[StepSpec]:
+    return [*enhance_steps("image", params),
+            StepSpec("paint", "Make the pictures", "diffusion", "image_generate", {}, weight=2,
+                     **image_models(params["model"], panorama=params["ratio"] == "360")),
+            *upscale_after(params)]
+
+
+TEXT_TO_IMAGE = Pipeline(
+    workspace="image", task="Make a picture from a description",
+    keywords=["image", "picture", "photo", "generate", "text to image", "flux", "z-image", "qwen", "illustration", "poster",
+              "art", "midjourney", "dall-e", "stable diffusion", "360", "panorama"],
+    id="text_to_image", title="Text → Image", group="Images", icon="image", enhance="image",
+    description="Describe a picture and get several versions in seconds: photographs, museum illustrations, posters, blueprints. "
+                "Three open models: FLUX.2 klein (fast all-rounder), Z-Image Turbo (natural photographs) and Qwen-Image "
+                "(correct writing in the picture). Also makes seamless 360° pictures for VR.",
+    inputs=[],
+    params=[
+        Param("prompt", "Describe the picture", "text", "", multiline=True,
+              placeholder="e.g. a brass astrolabe on dark velvet, soft side light, fine engraving in focus"),
+        Param("style", "Style", "choice", "none", choices=IMAGE_STYLES),
+        Param("ratio", "Shape", "choice", "1:1", choices=RATIOS + C(("360", "360° panorama for VR"))),
+        Param("variants", "Versions", "int", 2, min=1, max=8),
+        *enhance_params("a detailed picture description"),
+        Param("model", "Model", "choice", "auto",
+              choices=C(("auto", "Automatic: the best one downloaded"), ("klein", "FLUX.2 klein 4B: fast all-rounder"),
+                        ("zimage", "Z-Image Turbo: natural photographs"), ("qwen", "Qwen-Image 2512: writing in the picture"))),
+        Param("megapixels", "Size", "choice", 1.0, advanced=True,
+              choices=C((0.5, "Small, about 0.5 megapixels"), (1.0, "Standard, about 1 megapixel"), (1.5, "Large, about 1.5 megapixels"),
+                        (2.0, "Very large, about 2 megapixels"))),
+        UPSCALE, SEED,
+        Param("steps", "Steps", "int", 0, min=0, max=50, advanced=True, help="0 = the model's own (4 to 9)."),
+    ],
+    outputs="pictures/*.png, each with its description, model and seed inside",
+    _validate=lambda inputs, params: _need_prompt(params, 3, "Describe the picture first."),
+    _build=_text_image_build, _requirements=lambda i, p: reqs_of(_text_image_build(i, p)),
+)
+
+
+def _edit_image_build(inputs: dict, params: dict) -> list[StepSpec]:
+    return [*enhance_steps("edit", params),
+            StepSpec("paint", "Change the picture", "diffusion", "image_edit", {}, weight=2, **image_models(params["model"], edit=True)),
+            *upscale_after(params)]
+
+
+EDIT_IMAGE = Pipeline(
+    workspace="image", task="Change a picture by telling it what to do",
+    keywords=["edit", "instruct", "change", "restyle", "combine", "translate text", "season", "night", "qwen edit", "klein"],
+    id="edit_image", title="Edit a picture by instruction", group="Images", icon="wand", enhance="edit",
+    description="“Make it night”, “turn the label into Kannada”, “put this vase on that table”: up to three pictures and one "
+                "instruction. The first picture is changed; the others are looked at for objects and style.",
+    inputs=[InputSpec("image", "Pictures (the first one is changed)", ["image"], multiple=True)],
+    params=[
+        Param("prompt", "What to change", "text", "", multiline=True, placeholder="e.g. show it at night, lit by oil lamps"),
+        Param("variants", "Versions", "int", 2, min=1, max=8),
+        *enhance_params("a precise editing instruction"),
+        Param("model", "Model", "choice", "auto",
+              choices=C(("auto", "Automatic: the best one downloaded"), ("klein", "FLUX.2 klein 4B: fast"),
+                        ("qwen-edit", "Qwen-Image-Edit 2511: the most exact, also for writing"))),
+        Param("ratio", "Shape", "choice", "same", choices=C(("same", "Like the picture")) + RATIOS, advanced=True),
+        UPSCALE, SEED,
+        Param("steps", "Steps", "int", 0, min=0, max=50, advanced=True, help="0 = the model's own (4)."),
+    ],
+    outputs="pictures/*.png",
+    notes=["Photos of people are left alone: the tool stops when it sees a face."],
+    _validate=lambda inputs, params: (_need_prompt(params, 3, "Write what to change."),
+                                      _at_most(inputs, "image", 3, "pictures")),
+    _build=_edit_image_build, _requirements=lambda i, p: reqs_of(_edit_image_build(i, p)),
+)
+
+
+def _at_most(inputs: dict, key: str, n: int, what: str) -> None:
+    if len(_items(inputs, key)) > n:
+        raise StepError(f"Add at most {n} {what}.")
+
+
+def _fill_build(inputs: dict, params: dict) -> list[StepSpec]:
+    act = params["action"]
+    models = ["big-lama"] if act == "remove" else ["safety-check", "flux2-klein-4b"] + ([] if act == "change" else ["big-lama"])
+    if act != "extend" and not _items(inputs, "mask"):
+        models += ["grounding-dino", "sam2"]
+    return [StepSpec("fill", {"remove": "Take it out", "add": "Add it", "change": "Change it", "extend": "Extend the picture"}[act],
+                     "diffusion", "image_fill", {}, weight=1, models=models), *upscale_after(params)]
+
+
+def _validate_fill(inputs: dict, params: dict) -> None:
+    act = params["action"]
+    if act in ("add", "change"):
+        _need_prompt(params, 3, "Write what should be there." if act == "add" else "Write what to change.")
+    if act != "extend" and not _items(inputs, "mask") and not str(params.get("pick") or "").strip():
+        raise StepError("Paint over the part (button under the picture), or write its name.")
+
+
+FILL_IMAGE = Pipeline(
+    workspace="image", task="Remove, add or change something in a picture, or extend it",
+    keywords=["inpaint", "outpaint", "remove object", "erase", "fill", "replace", "extend", "expand", "clean up", "magic eraser",
+              "generative fill", "lama", "tourists", "wires"],
+    id="fill_image", title="Change part of a picture", group="Images", icon="eraser",
+    description="Paint over a part, or just name it (“the red bucket”), and take it out, put something new there, or change it. "
+                "Or make the picture wider and let it continue. Everything around the part keeps its original pixels and size, "
+                "apart from a soft edge a few pixels wide.",
+    inputs=[InputSpec("image", "Picture", ["image"]),
+            InputSpec("mask", "The part", ["image"], required=False, paint="image",
+                      help="Paint over it, its shadow too, or write its name on the right. A picture where the part is white works too.")],
+    params=[
+        Param("action", "What to do", "choice", "remove",
+              choices=C(("remove", "Remove it: continue the background"), ("add", "Put something there"),
+                        ("change", "Change what is there"), ("extend", "Extend the picture"))),
+        Param("pick", "Name of the part", "text", "", visible_if={"action": ["remove", "change", "add"]},
+              placeholder="e.g. the red bucket — or paint it instead",
+              help="Used when nothing is painted. Several names with commas are fine."),
+        Param("prompt", "What should be there", "text", "", multiline=True, visible_if={"action": ["add", "change", "extend"]},
+              placeholder="e.g. a clay lamp with a small flame",
+              help="For ‘Change’, an instruction: “make the cloth deep blue”. For ‘Extend’, optional."),
+        Param("extend_to", "New shape", "choice", "16:9", visible_if={"action": ["extend"]},
+              choices=RATIOS + C(("grow", "Same shape, half as large again on every side"))),
+        Param("keep_at", "The picture stays", "choice", "centre", visible_if={"action": ["extend"]},
+              choices=C(("centre", "In the middle"), ("left", "Left"), ("right", "Right"), ("top", "Top"), ("bottom", "Bottom"))),
+        Param("variants", "Versions", "int", 2, min=1, max=6, visible_if={"action": ["add", "change", "extend"]}),
+        Param("pick_every", "All of them, when there are several", "bool", True, advanced=True, visible_if={"action": ["remove", "change", "add"]}),
+        Param("pick_confidence", "How sure to be when looking for it", "float", 0.35, min=0.05, max=0.95, step=0.05, advanced=True,
+              visible_if={"action": ["remove", "change", "add"]}),
+        UPSCALE, SEED,
+    ],
+    outputs="pictures/<name>-removed.png (or -added, -changed, -extended) and mask.png",
+    notes=["People in photos are not repainted: ‘Put something there’, ‘Change’ and ‘Extend’ stop when the part touches a person. "
+           "‘Remove’ can take a passer-by out completely."],
+    _validate=_validate_fill, _build=_fill_build, _requirements=lambda i, p: reqs_of(_fill_build(i, p)),
+)
+
+
+def _cutout_build(inputs: dict, params: dict) -> list[StepSpec]:
+    fast = params["quality"] == "fast"
+    return [StepSpec("cut", "Cut the object out", "segment" if fast else "diffusion", "image_cutout", {}, weight=1,
+                     models=[MASK_MODEL] if fast else ["birefnet-general"])]
+
+
+CUTOUT = Pipeline(
+    workspace="image", task="Cut an object out of its background",
+    keywords=["background", "remove background", "transparent", "png", "cutout", "matting", "remove.bg", "birefnet", "isolate"],
+    id="cutout_image", title="Cut out (remove the background)", group="Images", icon="scissors",
+    description="Artefact photos with a clean transparent, white or coloured background, for catalogues, labels, posters and as "
+                "input for 3D. Follows fine edges such as spokes, hair and rope. Works on many pictures at once.",
+    inputs=[InputSpec("images", "Pictures", ["image"], multiple=True)],
+    params=[
+        Param("background", "Background", "choice", "transparent",
+              choices=C(("transparent", "Transparent PNG"), ("white", "White"), ("grey", "Light grey"), ("black", "Black"),
+                        ("colour", "A colour…"))),
+        Param("colour", "Colour", "text", "#0b3d2e", visible_if={"background": ["colour"]}, placeholder="#0b3d2e"),
+        Param("square", "Square and centred", "bool", False, help="For catalogue pages: every object in the middle of a square."),
+        Param("crop", "Trim to the object", "bool", False, visible_if={"square": [False]}),
+        Param("margin", "Margin", "int", 8, min=0, max=100, unit="%", advanced=True),
+        Param("shadow", "Soft shadow under it", "bool", False),
+        Param("quality", "Quality", "choice", "best",
+              choices=C(("best", "Best: BiRefNet (GPU)"), ("fast", "Small: ISNet (any PC, no GPU)"))),
+    ],
+    outputs="cutouts/<name>-cutout.png and masks/",
+    _build=_cutout_build, _requirements=lambda i, p: reqs_of(_cutout_build(i, p)),
+)
+
+UPSCALE_IMAGE = Pipeline(
+    workspace="image", task="Enlarge and sharpen pictures",
+    keywords=["upscale", "enlarge", "super resolution", "sharpen", "esrgan", "print", "4k", "old photo"],
+    id="upscale_image", title="Enlarge pictures", group="Images", icon="zoom",
+    description="2, 3 or 4 times larger with clean edges and texture, for large prints and 4K screens. Any size, tile by tile; "
+                "transparent PNGs stay transparent.",
+    inputs=[InputSpec("images", "Pictures", ["image"], multiple=True)],
+    params=[
+        Param("factor", "How much", "choice", 2, choices=C((2, "2×"), (3, "3×"), (4, "4×"))),
+        Param("kind", "Kind of picture", "choice", "photo", choices=C(("photo", "Photo"), ("drawing", "Drawing, poster, anime"))),
+        Param("strength", "Strength", "float", 1.0, min=0, max=1, step=0.1, advanced=True,
+              help="Lower keeps more of the original's own grain, useful for historical photographs."),
+    ],
+    outputs="pictures/<name>-2x.png",
+    _build=lambda inputs, params: [StepSpec("upscale", "Enlarge", "diffusion", "image_upscale", {}, weight=1,
+                                            models=["realesrgan-anime" if params["kind"] == "drawing" else "realesrgan-x4plus"])],
+    _requirements=lambda inputs, params: [("diffusion", ["realesrgan-anime" if params["kind"] == "drawing" else "realesrgan-x4plus"])],
+)
+
+# ------------------------------------------------------------------ video from words and pictures
+VIDEO_MODELS = C(("auto", "Automatic"), ("fast", "FastWan 2.2 5B: 3 steps, a few minutes"), ("wan", "Wan 2.2 5B: 30 steps, slower"),
+                 ("hunyuan", "HunyuanVideo 1.5, 480p: strongest movement, slowest"))
+VIDEO_FILES = {"auto": ["fastwan22-5b"], "fast": ["fastwan22-5b"], "wan": ["fastwan22-5b", "wan22-5b"], "hunyuan": ["hunyuan15-i2v"]}
+VIDEO_SIZES = C(("720p", "720p, 1280 × 704"), ("480p", "Draft, 832 × 480: about 3 times faster"))
+
+
+def _video_build(inputs: dict, params: dict) -> list[StepSpec]:
+    steps = [*enhance_steps("video", params)]
+    ratio = params["ratio"] if params["ratio"] != "auto" else "16:9"
+    if _items(inputs, "references"):
+        steps.append(StepSpec("compose", "Make the first frame from your pictures", "diffusion", "image_edit",
+                              {"input_key": "references", "as_first_frame": True, "variants": 1, "ratio": ratio, "model": "auto",
+                               "steps": 0, "megapixels": 1.0}, weight=0.6, **image_models("auto", edit=True)))
+    elif not _items(inputs, "image") and (params["start"] == "picture" or params["model"] == "hunyuan"):
+        steps.append(StepSpec("keyframe", "Paint the first frame", "diffusion", "image_generate",
+                              {"variants": 1, "ratio": ratio, "out_dir": "first_frame", "model": "auto", "steps": 0, "megapixels": 1.0,
+                               "as_first_frame": True},
+                              weight=0.5, **image_models("auto")))
+    steps.append(StepSpec("film", "Film it", "diffusion", "video_generate", {}, weight=3,
+                          models=["safety-check", *VIDEO_FILES[params["model"]]]))
+    return [*steps, *video_upscale_after(params)]
+
+
+def _video_validate(inputs: dict, params: dict) -> None:
+    refs = _items(inputs, "references")
+    if refs and _items(inputs, "image"):
+        raise StepError("Give either a first frame or pictures of things to show, not both.")
+    if len(refs) > 3:
+        raise StepError("Up to three pictures of things to show.")
+    if refs:
+        _need_prompt(params, 3, "Describe the video: what happens with the things in your pictures.")
+    elif not _items(inputs, "image"):
+        _need_prompt(params, 3, "Describe the video, or add a picture.")
+
+
+def video_upscale_after(params: dict) -> list[StepSpec]:
+    h = int(params.get("enlarge") or 0)
+    if not h:
+        return []
+    return [StepSpec("enlarge", f"Enlarge to {h} lines", "diffusion", "video_upscale", {"height": h, "upscaler": "best"}, weight=2,
+                     models=["seedvr2-3b"])]
+
+
+ENLARGE_VIDEO = Param("enlarge", "Enlarge afterwards", "choice", 0, advanced=True,
+                      choices=C((0, "No"), (1080, "Full HD, 1080 lines"), (1440, "1440 lines"), (2160, "4K, 2160 lines")),
+                      help="With SeedVR2: slow, but it adds real detail.")
+
+TEXT_TO_VIDEO = Pipeline(
+    workspace="video", task="Make a short video from a description or a picture",
+    keywords=["video", "text to video", "image to video", "animate picture", "clip", "wan", "hunyuan", "sora", "runway", "veo", "b-roll"],
+    id="text_to_video", title="Text or picture → Video", group="Video", icon="film", enhance="video",
+    description="A clip of 2 to 15 seconds at 24 frames per second from a description, or from a picture that comes to life. "
+                "Without a picture, the first frame is painted first and then filmed, which looks best. Longer clips continue "
+                "from their own last frame every 5 seconds.",
+    inputs=[InputSpec("image", "First frame (optional)", ["image"], required=False),
+            InputSpec("references", "Or: things and characters to show (optional)", ["image"], multiple=True, required=False,
+                      help="Up to three pictures of objects, animals or drawn characters. The first frame is made with them in "
+                           "it, as your description says, then filmed. Photos of real people are not used.")],
+    params=[
+        Param("prompt", "What happens", "text", "", multiline=True,
+              placeholder="e.g. slow push in on a steam locomotive as the wheels begin to turn, steam drifting across the platform",
+              help="Say what moves and what the camera does. With a picture, describe only the movement."),
+        Param("seconds", "Length", "int", 5, min=2, max=15, unit="s"),
+        Param("then", "What happens next", "text", "", multiline=True, advanced=True,
+              help="For clips longer than 5 seconds: one line for each further 5 seconds."),
+        Param("ratio", "Shape", "choice", "auto", choices=C(("auto", "Like the picture, else wide 16:9"), ("16:9", "Wide 16:9"),
+                                                            ("9:16", "Phone 9:16"), ("1:1", "Square"), ("4:3", "4:3"), ("21:9", "Very wide 21:9"))),
+        Param("size", "Size", "choice", "720p", choices=VIDEO_SIZES),
+        *enhance_params("a shot description with movement, camera and light"),
+        Param("start", "Without a picture", "choice", "picture",
+              choices=C(("picture", "Paint the first frame first (looks best)"), ("text", "Film straight from the words (more movement)"))),
+        Param("model", "Model", "choice", "auto", choices=VIDEO_MODELS),
+        ENLARGE_VIDEO, SEED,
+        Param("steps", "Steps", "int", 0, min=0, max=60, advanced=True, help="0 = the model's own. FastWan always uses 3."),
+    ],
+    outputs="videos/<name>.mp4 without sound, <name>.json (how it was made) and the last frame",
+    notes=["Add sound with Audio → Sound effects for a video, or a voice with Text → Speech.",
+           "Photos of people are not animated: the tool stops when it sees a face."],
+    _validate=lambda inputs, params: _video_validate(inputs, params),
+    _build=_video_build, _requirements=lambda i, p: reqs_of(_video_build(i, p)),
+)
+
+UPSCALE_VIDEO = Pipeline(
+    workspace="video", task="Enlarge and sharpen a video",
+    keywords=["upscale", "enhance", "restore", "4k", "seedvr2", "old footage", "archive", "super resolution", "topaz"],
+    id="upscale_video", title="Enlarge and sharpen video", group="Video", icon="zoom",
+    description="Generated clips to Full HD or 4K, and soft or old footage to a clean picture. SeedVR2 looks at groups of frames, "
+                "so detail stays steady; the fast mode works frame by frame. The sound is kept.",
+    inputs=[InputSpec("videos", "Videos", ["video"], multiple=True)],
+    params=[
+        Param("height", "To", "choice", 1080, choices=C((720, "720 lines"), (1080, "Full HD, 1080 lines"), (1440, "1440 lines"), (2160, "4K, 2160 lines"))),
+        Param("upscaler", "Quality", "choice", "best",
+              choices=C(("best", "Best: SeedVR2, slow"), ("fast", "Fast: Real-ESRGAN, frame by frame"))),
+        Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
+    ],
+    outputs="videos/<name>-1080p.mp4",
+    _build=lambda inputs, params: [StepSpec("enlarge", "Enlarge", "diffusion", "video_upscale", {}, weight=1,
+                                            models=["seedvr2-3b" if params["upscaler"] == "best" else "realesr-general"])],
+    _requirements=lambda inputs, params: [("diffusion", ["seedvr2-3b" if params["upscaler"] == "best" else "realesr-general"])],
+)
+
+# ------------------------------------------------------------------ story → film
+FILM_LOOKS = C(("cartoon", "2D cartoon"), ("storybook", "Storybook watercolour"), ("3d", "3D family film"), ("clay", "Clay stop motion"),
+               ("papercut", "Paper cut-out"), ("anime", "Anime film"), ("madhubani", "Madhubani folk art"), ("warli", "Warli folk art"),
+               ("pattachitra", "Pattachitra scroll"), ("sketch", "Pencil sketch"), ("ink", "Ink wash"), ("documentary", "Documentary photograph"))
+
+
+def _earlier_story(inputs: dict) -> dict:
+    """The storyboard being continued: its language decides which voice engine is needed."""
+    for it in _items(inputs, "storyboard"):
+        for f in (Path(it) / "storyboard.json", *sorted(Path(it).glob("*/storyboard.json"))):
+            try:
+                d = json.loads(f.read_text("utf-8"))
+                return d if isinstance(d, dict) else {}
+            except (OSError, ValueError):
+                continue
+    return {}
+
+
+def _film_build(inputs: dict, params: dict) -> list[StepSpec]:
+    old = _earlier_story(inputs)
+    again = bool(_items(inputs, "storyboard"))
+    lang = old.get("language") if old.get("language") in {c["value"] for c in TTS_LANGS} else params["language"]
+    says = any(s.get("narration") for s in old.get("shots") or [] if isinstance(s, dict)) if again else params["script"] != "none"
+    steps = [StepSpec("story", "Read the storyboard" if again else "Write the storyboard (local AI)", "audiotools" if again else "llm",
+                      "storyboard", {}, weight=0.1 if again else 0.6, models=[] if again else llm_models(params["llm_model"], "write"))]
+    if says:
+        eng = tts_engine(params, lang)
+        steps.append(StepSpec("voice", "Speak the narration", eng, "tts", {"task": "film", "engine": eng, "language": lang}, weight=0.5,
+                              models=_tts_models(eng)))
+    steps.append(StepSpec("frames", "Paint the characters and shots", "diffusion", "film_frames", {}, weight=1,
+                          models=["safety-check", "flux2-klein-4b"]))
+    if params["make"] == "film":
+        steps.append(StepSpec("clips", "Film the shots", "diffusion", "film_clips", {}, weight=5,
+                              models=["safety-check", *VIDEO_FILES[params["model"]]]))
+        steps += video_upscale_after(params)
+        if params["music"] and not _items(inputs, "music") and not (again and any(Path(_items(inputs, "storyboard")[0]).glob("music.*"))):
+            steps.append(StepSpec("music", "Make the music", "acestep", "song",
+                                  {"task": "text2music", "mode": "instrumental", "variants": 1, "model": "turbo", "planner": "auto",
+                                   "film_music": True, "timings": False, "format": "wav", "bpm": 0, "key": "", "language": "auto"},
+                                  weight=0.6, models=["acestep-main"]))
+    steps.append(StepSpec("cut", "Cut the film" if params["make"] == "film" else "Lay out the storyboard", "audiotools", "film_cut", {}, weight=0.4))
+    return steps
+
+
+def _validate_film(inputs: dict, params: dict) -> None:
+    if _items(inputs, "storyboard"):
+        if not _earlier_story(inputs):
+            raise StepError("There is no storyboard.json in that folder. Choose the ‘film’ folder of an earlier storyboard.")
+        return
+    _need_prompt(params, 8, "Write the story, the topic or the narration first.")
+    if params["script"] != "none" and params["engine"] == "clone":
+        if not str(params.get("voice_id") or "").strip():
+            raise StepError("Choose one of My voices, or a built-in voice.")
+        if params["language"] not in CLONE_LANGS:
+            raise StepError("Cloned voices do not speak this language. Choose a built-in voice.")
+
+
+STORY_FILM = Pipeline(
+    workspace="animation", task="Turn a story or a script into an animated film",
+    keywords=["animation", "storyboard", "film", "movie", "cartoon", "explainer", "story", "script", "narration", "shot list",
+              "production", "short film", "educational video", "animated"],
+    id="story_film", title="Story → Animated film", group="Animation", icon="film", experimental=True,
+    description="From an idea or your own script to a finished short film: storyboard, characters that stay the same, filmed shots, "
+                "narration in English or 20 Indian languages, music that dips under the voice, titles and subtitles. Make only the "
+                "storyboard first, change what you like, then film it.",
+    inputs=[InputSpec("storyboard", "Earlier storyboard (optional)", ["folder"], required=False,
+                      help="The ‘film’ folder of an earlier job: its texts can be edited in storyboard.json. Finished pictures and clips are kept."),
+            InputSpec("music", "Music (optional)", ["audio"], required=False)],
+    params=[
+        Param("prompt", "Story, topic or script", "text", "", multiline=True,
+              placeholder="e.g. How a steam engine pumped water out of a mine, told by a curious girl and her grandfather"),
+        Param("script", "Narration", "choice", "write",
+              choices=C(("write", "Write it from my idea"), ("mine", "Use my text word for word"), ("none", "No narration"))),
+        Param("make", "Make", "choice", "storyboard",
+              choices=C(("storyboard", "Only the storyboard: a few minutes"), ("film", "The whole film: about 3 to 5 minutes per shot"))),
+        Param("look", "Look", "choice", "cartoon", choices=FILM_LOOKS),
+        Param("seconds", "Length", "int", 30, min=10, max=180, step=5, unit="s", visible_if={"script": ["write", "none"]},
+              help="One shot is about 5 seconds. With your own text, the text decides."),
+        Param("language", "Narration in", "choice", "en", choices=TTS_LANGS, visible_if={"script": ["write", "mine"]}),
+        Param("engine", "Narrator", "choice", "auto", visible_if={"script": ["write", "mine"]},
+              choices=C(("auto", "Automatic (by language)"), ("parler", "Indic Parler-TTS (Indian voices)"), ("kokoro", "Kokoro (fast)"),
+                        ("clone", "My voice (cloned)"))),
+        Param("voice_id", "My voice", "voice", "", visible_if={"engine": ["clone"]}),
+        Param("voice", "Voice", "choice", "female", choices=C(("female", "Female"), ("male", "Male")),
+              visible_if={"engine": ["auto", "parler", "kokoro"], "script": ["write", "mine"]}),
+        Param("music", "Make background music", "bool", False, auto_on="acestep", visible_if={"make": ["film"]},
+              help="With ACE-Step, to the storyboard's description. Or add your own music above."),
+        Param("ratio", "Shape", "choice", "16:9", choices=C(("16:9", "Wide 16:9"), ("9:16", "Phone 9:16"), ("1:1", "Square"), ("4:3", "4:3"))),
+        Param("model", "Video model", "choice", "fast", visible_if={"make": ["film"]}, advanced=True,
+              choices=C(("fast", "FastWan 2.2 5B: 3 steps"), ("wan", "Wan 2.2 5B: 30 steps, about 15 times slower"))),
+        Param("size", "Size", "choice", "720p", choices=VIDEO_SIZES, visible_if={"make": ["film"]}, advanced=True),
+        ENLARGE_VIDEO,
+        Param("burn_subtitles", "Subtitles in the picture", "bool", False, visible_if={"make": ["film"]},
+              help="SRT and WebVTT files are always made."),
+        Param("title_card", "Title at the start", "bool", True, visible_if={"make": ["film"]}, advanced=True),
+        Param("credits", "Line at the end", "text", "AI-generated pictures and narration · made with OpenLift Studio",
+              visible_if={"make": ["film"]}, advanced=True, help="Empty = none. Say in it that the film was made with AI."),
+        Param("dissolve", "Soft cut", "float", 0.4, min=0, max=1.5, step=0.1, unit="s", visible_if={"make": ["film"]}, advanced=True),
+        Param("tone", "Delivery", "choice", "warm", advanced=True, visible_if={"script": ["write", "mine"]},
+              choices=C(("warm", "Warm, friendly"), ("calm", "Calm, unhurried"), ("lively", "Lively, expressive"), ("formal", "Clear, formal"))),
+        Param("accent", "English accent", "choice", "indian", visible_if={"language": ["en"]}, advanced=True,
+              choices=C(("indian", "Indian (Indic Parler-TTS)"), ("american", "American (Kokoro)"))),
+        Param("clone_engine", "Cloned-voice engine", "choice", "auto", visible_if={"engine": ["clone"]}, advanced=True,
+              choices=C(("auto", "Automatic"), ("chatterbox", "Chatterbox"), ("indicf5", "IndicF5"))),
+        Param("redo", "Shots to make again", "text", "", advanced=True, placeholder="e.g. 3, 5-7", help="With an earlier storyboard: these get new pictures and clips."),
+        Param("llm_model", "Writing model", "choice", "auto", choices=LLM_CHOICES, advanced=True),
+        SEED,
+    ],
+    outputs="film/<title>.mp4 with subtitles, film/storyboard.pdf, storyboard.json and every picture, voice and clip",
+    notes=["Check the facts in the storyboard before you film: a language model wrote them.",
+           "The film says in its file information and in its last line that it was made with AI."],
+    _validate=_validate_film, _build=_film_build, _requirements=lambda i, p: reqs_of(_film_build(i, p)),
+)
+
+# ------------------------------------------------------------------ body motion
+CHARACTER = InputSpec("character", "Character (optional)", ["mesh"], required=False,
+                      help="A model with a skeleton: GLB, FBX or VRM. Without one, a plain mannequin moves.")
+RIG_FIRST = Param("rig_first", "Add a skeleton first (UniRig)", "bool", False, help="For a character that has none yet.")
+IN_PLACE = Param("in_place", "Stay on the spot", "bool", False, help="For game engines, which move the character themselves.")
+FBX_TOO = Param("fbx", "Also as FBX", "bool", False, advanced=True, help="For Unity, Unreal and Maya.")
+
+
+def _animate_steps(inputs: dict, params: dict) -> list[StepSpec]:
+    rig = [StepSpec("rig", "Add a skeleton", "unirig", "unirig_rig", {"seed": 12345}, weight=2, models=["unirig", "opt350m-config"])] \
+        if params.get("rig_first") and _items(inputs, "character") else []
+    return [*rig, StepSpec("animate", "Move the character", "blender", "animate_character", {}, weight=0.5)]
+
+
+def _text_motion_build(inputs: dict, params: dict) -> list[StepSpec]:
+    return [*enhance_steps("motion", params),
+            StepSpec("move", "Make the motion", "kimodo", "motion_text", {}, weight=2,
+                     models=["kimodo-soma", "llm2vec-mntp", "llm2vec-supervised", "llama3-8b-instruct"]),
+            *_animate_steps(inputs, params)]
+
+
+TEXT_TO_MOTION = Pipeline(
+    workspace="animation", task="Animate a body from a description",
+    keywords=["motion", "animation", "mocap", "bvh", "walk", "dance", "gesture", "character animation", "kimodo", "text to motion"],
+    id="text_to_motion", title="Text → Body motion", group="Animation", icon="run", enhance="motion", experimental=True,
+    description="“A person bows. A person waves with the right hand.” becomes movement on a humanoid skeleton, shown on a mannequin or "
+                "put straight onto your own rigged character. One sentence per movement; they flow into each other.",
+    inputs=[CHARACTER],
+    params=[
+        Param("prompt", "Movements", "text", "", multiline=True,
+              placeholder="A person walks forward slowly. A person stops and bows deeply. A person waves with the right hand."),
+        Param("seconds", "Length of each", "int", 5, min=2, max=10, unit="s"),
+        Param("variants", "Versions", "int", 2, min=1, max=6),
+        *enhance_params("clear descriptions of body movement"),
+        RIG_FIRST, IN_PLACE, FBX_TOO, SEED,
+        Param("steps", "Steps", "int", 100, min=10, max=200, advanced=True),
+    ],
+    outputs="motion/*.bvh and animated/*.glb",
+    notes=["Its text encoder is built on Meta Llama 3, which is gated: accept Meta's terms on Hugging Face and add a token in Settings."],
+    _validate=lambda inputs, params: _need_prompt(params, 3, "Describe the movement first."),
+    _build=_text_motion_build, _requirements=lambda i, p: reqs_of(_text_motion_build(i, p)),
+)
+
+
+def _video_motion_build(inputs: dict, params: dict) -> list[StepSpec]:
+    return [StepSpec("track", "Follow the body", "pose", "motion_from_video", {}, weight=1), *_animate_steps(inputs, params)]
+
+
+VIDEO_TO_MOTION = Pipeline(
+    workspace="animation", task="Take the movement of a person from a video",
+    keywords=["mocap", "motion capture", "pose", "bvh", "dance", "video to motion", "mediapipe", "tracking", "performance"],
+    id="video_to_motion", title="Video → Body motion", group="Animation", icon="run",
+    description="Film someone dancing, demonstrating a craft or playing an instrument, and get the movement as a skeleton animation on a "
+                "mannequin or your own character. Only joint positions are kept, no picture of the person. No GPU needed.",
+    inputs=[InputSpec("video", "Video of one person", ["video"], help="Whole body in the picture, steady camera, good light."), CHARACTER],
+    params=[
+        Param("start", "From", "float", 0.0, min=0, max=36000, step=0.5, unit="s"),
+        Param("end", "To", "float", 0.0, min=0, max=36000, step=0.5, unit="s", help="0 = the end. At most three minutes at a time."),
+        Param("smoothing", "Smoothing", "float", 0.4, min=0, max=1, step=0.1, help="More removes jitter; less keeps quick gestures crisp."),
+        Param("travel", "Walk through the room as in the video", "bool", True),
+        Param("face_front", "Turn the figure to the front", "bool", True, advanced=True),
+        RIG_FIRST, IN_PLACE, FBX_TOO,
+    ],
+    outputs="motion/<video>.bvh and animated/*.glb",
+    notes=["One camera guesses depth: movements towards the camera are less exact, and jumps stay on the floor."],
+    _build=_video_motion_build, _requirements=lambda i, p: reqs_of(_video_motion_build(i, p)),
+)
+
+ANIMATE_CHARACTER = Pipeline(
+    workspace="animation", task="Put movements on a rigged character",
+    keywords=["retarget", "animate", "bvh", "mixamo", "character", "rig", "apply motion", "vrm", "avatar", "mocap library"],
+    id="animate_character", title="Motion → Character", group="Animation", icon="bone",
+    description="Puts one or more motion files (BVH, from the tools here or any motion library) on a character with a skeleton: UniRig, "
+                "Mixamo, VRM, Unreal and Rigify names are recognised, and skeletons without names by their shape. Proportions and rest "
+                "pose may differ. The GLB holds every motion as its own clip.",
+    inputs=[InputSpec("motion", "Motions", ["motion"], multiple=True), CHARACTER],
+    params=[RIG_FIRST, IN_PLACE, FBX_TOO],
+    outputs="animated/<character>-<motion>.glb",
+    _build=_animate_steps, _requirements=lambda i, p: reqs_of(_animate_steps(i, p)),
+)
+
+# ------------------------------------------------------------------ animated 3D from video (ActionMeshV2, 2.7.2)
+AM_MESH = ["actionmesh-mesh", "dinov2-large", "triposg", "rmbg14"]
+AM_SPLAT = ["actionmesh-gaussians", "dinov2-large", "triposplat-animate", "rmbg14"]
+PICK_VIDEO = ["grounding-dino", "sam2"]
+STILL_CAMERA = ("The camera does not move. The whole subject stays in the picture, in the middle, on a plain light grey "
+                "background, with nothing else moving.")
+AM_RESULT = Param("representation", "Result", "choice", "mesh",
+                  choices=C(("mesh", "Animated mesh (GLB): plays in every 3D viewer, game engine and exhibit"),
+                            ("gaussians", "Animated Gaussian splat: photographic, played here (needs the splat set, 4 GB)")))
+AM_COLOURS = Param("colours", "Colours of the made model", "choice", "none", visible_if={"representation": ["mesh"]},
+                   choices=C(("none", "None: shape only, ActionMeshV2's own (fastest)"),
+                             ("trellis2", "Painted from the first frame by TRELLIS.2 (needs TRELLIS.2)")),
+                   help="Only for a model made from the first frame. Your own model keeps its own materials.")
+AM_PARAMS = [
+    Param("glb_format", "Animation as", "choice", "skinned", visible_if={"representation": ["mesh"]},
+          choices=C(("skinned", "Skin (bones): small, plays everywhere"), ("morph", "One shape per frame: exact, large files"))),
+    Param("detail", "Triangles of a made model", "int", 100_000, min=10_000, max=500_000, step=10_000, advanced=True,
+          visible_if={"representation": ["mesh"]}),
+    Param("save_frames", "Also every frame as its own GLB", "bool", False, advanced=True, visible_if={"representation": ["mesh"]}),
+    Param("low_vram", "Use less GPU memory", "choice", "auto", advanced=True,
+          choices=C(("auto", "Automatic (below 24 GB)"), ("on", "On: slower"), ("off", "Off"))),
+    Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
+]
+
+
+def _am_step(params: dict, made: bool = False) -> StepSpec:
+    splat = params.get("representation") == "gaussians"
+    return StepSpec("animate", "Animate the splat (ActionMeshV2)" if splat else "Animate the model (ActionMeshV2)", "actionmesh",
+                    "actionmesh_animate", {"animate_made": True} if made else {}, weight=6, models=AM_SPLAT if splat else AM_MESH)
+
+
+def _am_colour_steps(params: dict) -> list[StepSpec]:
+    """A coloured model from the first frame: TripoSG (the shape ActionMeshV2 itself would make), painted by TRELLIS.2."""
+    return [StepSpec("shape", "Make the model from the first frame (TripoSG)", "triposg", "triposg_mesh",
+                     {"tsg_faces": int(params.get("detail") or 100_000), "steps": 50, "guidance_scale": 7.0}, weight=3,
+                     models=["triposg", "rmbg14"]),
+            StepSpec("texture", "Paint it from the first frame (TRELLIS.2)", "trellis2", "trellis2_texture",
+                     {"texture_size": 2048, "texture_resolution": 512}, weight=3, models=_tripo_models_tex())]
+
+
+def _am_coloured(inputs: dict, params: dict) -> bool:
+    return params.get("representation") != "gaussians" and params.get("colours") == "trellis2" and not _items(inputs, "asset")
+
+
+def _video_animate_build(inputs: dict, params: dict) -> list[StepSpec]:
+    pick, coloured = bool(str(params.get("pick") or "").strip()), _am_coloured(inputs, params)
+    steps = []
+    if pick or coloured:
+        steps.append(StepSpec("follow", "Follow the subject (SAM 2.1)" if pick else "Read the frames", "diffusion", "video_cutout",
+                              {"previews": False, "max_seconds": 60}, weight=2 if pick else 0.5, models=PICK_VIDEO if pick else []))
+    if coloured:
+        steps += _am_colour_steps(params)
+    return [*steps, _am_step(params, made=coloured)]
+
+
+def _video_animate_validate(inputs: dict, params: dict) -> None:
+    asset = _items(inputs, "asset")
+    if not asset:
+        return
+    kind, ext = classify(Path(asset[0])), Path(asset[0]).suffix.lower()
+    if params.get("representation") == "gaussians":
+        if kind != "splat" or ext != ".ply":
+            raise StepError("An animated splat starts from a 3DGS splat as a .ply file. For a mesh, choose ‘Animated mesh’.")
+    elif kind == "splat":
+        raise StepError("That is a Gaussian splat: choose ‘Animated Gaussian splat’ as the result.")
+    elif ext not in (".glb", ".gltf", ".obj", ".stl", ".ply", ".off"):
+        raise StepError("Export your model as GLB or OBJ first (FBX and VRM are not read here).")
+
+
+VIDEO_TO_ANIMATED_3D = Pipeline(
+    workspace="animation", task="Turn a video of something moving into an animated 3D model",
+    keywords=["actionmesh", "4d", "animated 3d", "video to 3d", "animation", "skinned", "morph", "animal", "creature",
+              "motion capture", "animate my model", "glb animation", "gaussian splat animation"],
+    id="video_to_animated_3d", title="Video → animated 3D model (ActionMeshV2)", group="Animation", icon="film",
+    experimental=True,
+    description="A video of one subject that moves (an animal, a toy, a machine, a character) becomes a 3D model that "
+                "moves the same way: an animated GLB that plays in the viewer, in exhibits and in game engines, or an "
+                "animated Gaussian splat. The model is made from the first frame, or give your own and it is moved to "
+                "follow the video, keeping its own textures.",
+    inputs=[InputSpec("video", "Video (or a folder of frames)", ["video", "folder"],
+                      help="One subject, all of it in the picture; a steady camera works best. At least 16 frames."),
+            InputSpec("asset", "Your own model (optional)", ["mesh", "splat"], required=False,
+                      help="GLB or OBJ (or a 3DGS .ply splat), upright and in the pose of the first frame.")],
+    params=[
+        AM_RESULT,
+        Param("pick", "Which object", "text", "", placeholder="e.g. the dog; empty when the background is plain",
+              help="Names the subject so it is followed through a busy, real-world video (Grounding DINO and SAM 2.1). "
+                   "Leave it empty for a plain background: then RMBG-1.4 finds the subject in each frame."),
+        Param("start", "From", "float", 0.0, min=0, max=36000, step=0.5, unit="s"),
+        Param("seconds", "How long", "float", 4.0, min=0, max=60, step=0.5, unit="s", help="0 = to the end, at most 60 s."),
+        Param("rate", "Frames per second", "choice", "auto", advanced=True,
+              choices=C(("auto", "The video's own, at most 30"), ("12", "12: half the work"), ("24", "24"), ("30", "30"))),
+        AM_COLOURS,
+        Param("splat_up", "Up in your splat", "choice", "auto", advanced=True, visible_if={"representation": ["gaussians"]},
+              choices=C(("auto", "As OpenLift knows it, else −Y"), ("-Y", "−Y: 3DGS training, COLMAP, OpenLift"),
+                        ("+Y", "+Y: glTF, ActionMeshV2's own examples"))),
+        *AM_PARAMS,
+    ],
+    outputs="animated.glb (skinned or morph) or gaussians/frame_*.ply + sequence.json, nodes.npz, frames_prepared.png",
+    notes=["ActionMeshV2's code and weights are under Meta's FAIR Noncommercial Research Licence, which also covers what "
+           "it makes: research and non-commercial use only, with attribution.",
+           "Linux with an NVIDIA GPU: 16 GB works, less is slower.",
+           "The subject is cut out with one box for the whole clip, so a subject that walks across the picture ends up "
+           "small: crop such videos first, or follow it with ‘Which object’."],
+    _validate=_video_animate_validate,
+    _build=_video_animate_build, _requirements=lambda i, p: reqs_of(_video_animate_build(i, p)),
+)
+
+
+def _text_animate_build(inputs: dict, params: dict) -> list[StepSpec]:
+    steps = [*enhance_steps("video", params)]
+    if not _items(inputs, "image"):
+        steps.append(StepSpec("keyframe", "Paint the first frame", "diffusion", "image_generate",
+                              {"for_3d": "figure" if params.get("subject") == "figure" else "object", "variants": 1,
+                               "ratio": "1:1", "out_dir": "first_frame", "model": "auto", "steps": 0, "as_first_frame": True},
+                              weight=0.8, **image_models("auto")))
+    steps.append(StepSpec("film", "Film the movement", "diffusion", "video_generate",
+                          {"ratio": "1:1", "add_to_prompt": STILL_CAMERA, "then": ""}, weight=3,
+                          models=["safety-check", *VIDEO_FILES[params.get("model") or "auto"]]))
+    coloured = _am_coloured(inputs, params)
+    return [*steps, *(_am_colour_steps(params) if coloured else []), _am_step(params, made=coloured)]
+
+
+TEXT_TO_ANIMATED_3D = Pipeline(
+    workspace="animation", task="Make an animated 3D model from a description",
+    keywords=["actionmesh", "text to 4d", "animated 3d", "text to animation", "creature", "animal", "mascot", "4d"],
+    id="text_to_animated_3d", title="Text → animated 3D model", group="Animation", icon="sparkles", enhance="video",
+    experimental=True,
+    description="Describe a subject and what it does: a first frame is painted, filmed with a still camera, and "
+                "ActionMeshV2 turns the clip into an animated 3D model (GLB) or splat. Good for animals, mascots, toys "
+                "and machines; a picture of your own can be the first frame.",
+    inputs=[InputSpec("image", "First frame (optional)", ["image"], required=False,
+                      help="The subject whole, on a plain background. Photos of real people are not filmed.")],
+    params=[
+        Param("prompt", "What it does", "text", "", multiline=True,
+              placeholder="e.g. a red fox sits, looks around, then stands up and stretches"),
+        Param("subject", "Subject", "choice", "thing", choices=C(("thing", "An animal, object or machine"),
+                                                                 ("figure", "A standing figure or character"))),
+        Param("seconds", "Length", "int", 4, min=2, max=10, unit="s"),
+        AM_RESULT, AM_COLOURS,
+        *enhance_params("a shot description with movement, camera and light"),
+        Param("model", "Video model", "choice", "auto", choices=VIDEO_MODELS, advanced=True),
+        Param("size", "Video size", "choice", "720p", choices=VIDEO_SIZES, advanced=True),
+        *AM_PARAMS,
+    ],
+    outputs="videos/<name>.mp4, then animated.glb or gaussians/frame_*.ply + sequence.json",
+    notes=["The animated model falls under ActionMeshV2's FAIR Noncommercial Research Licence: non-commercial use only."],
+    _validate=lambda inputs, params: None if _items(inputs, "image") else _need_prompt(params, 3, "Describe the subject and what it does."),
+    _build=_text_animate_build, _requirements=lambda i, p: reqs_of(_text_animate_build(i, p)),
+)
+
+
+def _video_cutout_validate(inputs: dict, params: dict) -> None:
+    if len(str(params.get("pick") or "").strip()) < 2:
+        raise StepError("Name what to follow, e.g. ‘the dog’.")
+
+
+CUTOUT_VIDEO = Pipeline(
+    workspace="video", task="Cut a moving subject out of a video",
+    keywords=["rotoscope", "cut out", "remove background", "green screen", "matte", "sam2", "track", "mask", "alpha video",
+              "segment"],
+    id="cutout_video", title="Cut a subject out of a video (SAM 2.1)", group="Video", icon="scissors",
+    description="Name the subject (‘the dancer’, ‘the red kite’) and it is followed through the video and cut out: a "
+                "transparent WebM for web pages and Godot, the subject on green for any video editor, the mask, and every "
+                "frame as a transparent PNG.",
+    inputs=[InputSpec("video", "Video (or a folder of frames)", ["video", "folder"])],
+    params=[
+        Param("pick", "Which object", "text", "", placeholder="e.g. the dog", help="It must be in view in the first frame."),
+        Param("start", "From", "float", 0.0, min=0, max=36000, step=0.5, unit="s"),
+        Param("seconds", "How long", "float", 10.0, min=0, max=120, step=0.5, unit="s",
+              help="0 = to the end, at most two minutes at a time: every frame is kept as a picture."),
+        Param("rate", "Frames per second", "choice", "auto", advanced=True,
+              choices=C(("auto", "The video's own, at most 30"), ("12", "12"), ("24", "24"), ("30", "30"))),
+        Param("threshold", "How sure to find it", "float", 0.3, min=0.1, max=0.9, step=0.05, advanced=True),
+        Param("previews", "Videos too (WebM, on green, mask)", "bool", True),
+    ],
+    outputs="frames/frame_*.png (transparent), <name>.webm, <name>-on-green.mp4, <name>-mask.mp4",
+    notes=["No sound: add it back in your video editor."],
+    _validate=_video_cutout_validate,
+    _build=lambda inputs, params: [StepSpec("follow", "Follow and cut out (SAM 2.1)", "diffusion", "video_cutout", {}, weight=2,
+                                            models=PICK_VIDEO)],
+    _requirements=lambda inputs, params: [("diffusion", PICK_VIDEO)],
+)
+
+# ------------------------------------------------------------------ prompt enhancer
+# ------------------------------------------------------------------ more 3D (2.7)
+PIXAL_MODELS = ["pixal3d", "naf", "moge2", "dinov3-vitl16", "birefnet"]
+FACES = Param("faces", "Target triangle count", "int", 300_000, min=5_000, max=2_000_000, step=5_000)
+
+
+def mesh_extras(steps: list[StepSpec], params: dict) -> list[StepSpec]:
+    """CAD files and the game-ready package, for any tool that makes a mesh."""
+    return steps + ([cad_step(params)] if params.get("export_cad") else []) + game_steps(params)
+
+
+def _pixal_step(params: dict) -> StepSpec:
+    return StepSpec("generate", "Generate 3D true to the picture (Pixal3D)", "pixal3d", "pixal3d_mesh", params, weight=8, models=PIXAL_MODELS)
+
+
+def _views(inputs) -> int:
+    v = inputs.get("image")
+    return len(v) if isinstance(v, list) else (1 if v else 0)
+
+
+def _pixal_build(inputs, params):
+    step = _pixal_step({})
+    if _views(inputs) > 1:
+        step.models = [*PIXAL_MODELS, "pixal3d-mv"]
+        step.title = f"Generate 3D from {_views(inputs)} views (Pixal3D)"
+    return mesh_extras(pick_first(params) + [step], params)
+
+
+def _pixal_validate(inputs, params):
+    n = _views(inputs)
+    if n > 4:
+        raise StepError("Pixal3D takes one to four pictures of the same object.")
+    if n > 2 and params.get("view_angles") == "back":
+        raise StepError("“Front and back” takes two pictures. For three or four, choose quarter turns.")
+
+
+IMAGE_TO_MESH_PIXAL = Pipeline(
+    workspace="3d", task="Make a 3D model that matches the picture closely",
+    keywords=["pixal3d", "image to 3d", "faithful", "mesh", "texture", "replica", "lettering", "pattern"],
+    id="image_to_mesh_pixal", title="Image → 3D, true to the picture (Pixal3D)", group="Generate from one image", icon="shapes",
+    description="Follows the photo pixel by pixel: patterns, lettering and proportions stay where the picture shows them, "
+                "where other models only make something similar. With colours and materials (GLB). From one picture the hidden "
+                "sides are imagined; add up to three more of the same object, taken around it, and they are followed too.",
+    inputs=[InputSpec("image", "Pictures (1–4, the front first)", ["image"], multiple=True,
+                      help="One object. For 2–4 pictures: the front first, then the others in the order chosen below, "
+                           "from the same height and distance. Transparent PNGs are used as they are.",
+                      order_by="view_angles", order_labels={"right": ["Front", "Right side", "Back", "Left side"],
+                                                            "left": ["Front", "Left side", "Back", "Right side"],
+                                                            "back": ["Front", "Back"]})],
+    params=[
+        PICK,
+        Param("view_angles", "The other pictures show", "choice", "right",
+              choices=C(("right", "Quarter turns to the right: right side, back, left side"),
+                        ("left", "Quarter turns to the left: left side, back, right side"),
+                        ("back", "The back (two pictures)")),
+              help="Only used with two or more pictures. On a turntable, “to the right” means turning it clockwise as seen "
+                   "from above. Needs Pixal3D's multi-view weights (22 GB)."),
+        Param("resolution", "Resolution", "choice", "1024", choices=C(("1024", "1024³ (recommended)"), ("1536", "1536³ — needs ~24 GB"))),
+        Param("texture_size", "Texture size", "choice", 2048, choices=C((1024, "1024"), (2048, "2048"), (4096, "4096"))),
+        FACES,
+        Param("fov", "Lens of the photo", "choice", 0, advanced=True,
+              choices=C((0, "Find out from the photo"), (20, "Tele, 20°"), (40, "Normal, 40°"), (60, "Phone, 60°"), (75, "Wide, 75°")),
+              help="How wide the camera saw. Only needed when the model comes out too flat or too deep."),
+        Param("steps", "Sampling steps", "int", 12, min=6, max=50, advanced=True),
+        Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
+        Param("export_cad", "Also export CAD files (STEP/STL)", "bool", False),
+        *cad_params({"export_cad": [True]}),
+        *game_params(),
+    ],
+    outputs="model.glb (PBR), optional STL/OBJ/STEP and game-engine package",
+    notes=["Linux only. Works through system memory on 12–16 GB GPUs, so 32 GB RAM is recommended."],
+    _validate=_pixal_validate, _build=_pixal_build, _requirements=lambda i, p: reqs_of(_pixal_build(i, p)),
+)
+
+
+def _hunyuan_build(inputs, params):
+    return mesh_extras(pick_first(params) + [
+        StepSpec("shape", "Generate a clean shape (Hunyuan3D 2.1)", "hunyuan3d", "hunyuan3d_mesh", {}, weight=3,
+                 models=["hunyuan3d-shape", "birefnet-general"])] + paint_steps(params), params)
+
+
+IMAGE_TO_SHAPE_HUNYUAN = Pipeline(
+    workspace="3d", task="Make a clean, closed shape from one picture",
+    keywords=["hunyuan", "hunyuan3d", "image to 3d", "mesh", "print", "stl", "smooth", "shape", "tencent"],
+    id="image_to_mesh_hunyuan", title="Image → clean shape (Hunyuan3D 2.1)", group="Generate from one image", icon="diamond",
+    description="Smooth surfaces, straight edges and a closed body: often the best start for 3D printing, CNC and CAD. "
+                "Shape only; TRELLIS.2 can paint it.",
+    inputs=[InputSpec("image", "Image", ["image"], help="One object; transparent PNGs are used as they are. This engine works from one picture. Several photos of the same object: Image → 3D, true to the picture (Pixal3D) takes up to four; Capture & Reconstruct → Photos / video → Gaussian splat takes 20 or more.")],
+    params=[
+        PICK,
+        Param("octree", "Detail", "choice", 384, choices=C((256, "Fast (256)"), (384, "Standard (384)"), (512, "Fine (512)"))),
+        Param("faces", "Max triangles", "int", 200_000, min=2_000, max=2_000_000, step=2_000),
+        *PAINT,
+        Param("steps", "Sampling steps", "int", 50, min=5, max=100, advanced=True),
+        Param("guidance_scale", "Guidance", "float", 5.0, min=1.0, max=15.0, step=0.5, advanced=True),
+        Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
+        Param("export_cad", "Also export CAD files (STEP/STL)", "bool", False),
+        *cad_params({"export_cad": [True]}),
+        *game_params(),
+    ],
+    outputs="shape.glb (+ textured.glb), optional CAD files and game package",
+    notes=["Tencent's licence excludes the EU, the UK and South Korea.", "Linux only."],
+    _build=_hunyuan_build, _requirements=lambda i, p: reqs_of(_hunyuan_build(i, p)),
+)
+
+
+def _parts_build(inputs, params):
+    return pick_first(params) + [StepSpec("parts", "Generate the parts (PartCrafter)", "partcrafter", "partcrafter_mesh", {}, weight=3,
+                                          models=["partcrafter", "birefnet-general"])]
+
+
+IMAGE_TO_PARTS = Pipeline(
+    workspace="3d", task="Make a model in separate parts from one picture",
+    keywords=["parts", "partcrafter", "assembly", "exploded view", "puzzle", "multi colour", "split", "components", "kit"],
+    id="image_to_parts", title="Image → model in parts (PartCrafter)", group="Generate from one image", icon="layers", experimental=True,
+    description="One picture becomes 2 to 16 separate, complete bodies that fit together: for exploded views, assembly puzzles, "
+                "printing in several colours, or moving parts one by one. Each part is also saved as STL.",
+    inputs=[InputSpec("image", "Image", ["image"], help="One object with visible parts: a chair, a machine, a vehicle. This engine works from one picture. Several photos of the same object: Image → 3D, true to the picture (Pixal3D) takes up to four; Capture & Reconstruct → Photos / video → Gaussian splat takes 20 or more.")],
+    params=[
+        PICK,
+        Param("parts", "Number of parts", "int", 6, min=2, max=16, help="Try a few numbers: the model decides where to split."),
+        Param("explode", "Exploded view: how far apart", "float", 0.8, min=0, max=3, step=0.1, help="0 = no exploded view."),
+        Param("faces", "Max triangles, all parts together", "int", 200_000, min=2_000, max=2_000_000, step=2_000),
+        Param("detail", "Detail", "choice", 8, choices=C((7, "Fast"), (8, "Standard")), advanced=True),
+        Param("steps", "Sampling steps", "int", 50, min=10, max=100, advanced=True),
+        Param("guidance_scale", "Guidance", "float", 7.0, min=1.0, max=15.0, step=0.5, advanced=True),
+        Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True),
+    ],
+    outputs="*_parts.glb (named parts), *_parts-exploded.glb, parts/part-01.stl …",
+    notes=["Shape only; every part gets its own plain colour.", "Linux only."],
+    _build=_parts_build, _requirements=lambda i, p: reqs_of(_parts_build(i, p)),
+)
+
+
+MESH_MAKERS = ["trellis2", "pixal3d", "hunyuan3d", "triposg"]
+
+
+def _text_3d_build(inputs, params):
+    kind, eng = params["subject"], params["maker"]
+    steps = [*enhance_steps("object", params),
+             StepSpec("paint", "Draw it first", "diffusion", "image_generate",
+                      {"for_3d": kind, "variants": 1, "ratio": "2:3" if kind == "figure" else "1:1", "steps": 0, "out_dir": "picture"},
+                      weight=1.5, **image_models(params["model"]))]
+    mesh = {"faces": params["faces"]}
+    if eng == "trellis2":
+        p = {"resolution": "512", "background": "birefnet", "texture_size": params["texture_size"], **mesh}
+        steps.append(StepSpec("generate", "Make the 3D model (TRELLIS.2)", "trellis2", "trellis2_mesh", p, weight=6, models=_trellis_models(p)))
+    elif eng == "pixal3d":
+        steps.append(_pixal_step({"resolution": "1024", "texture_size": params["texture_size"], "steps": 12, "fov": 0, **mesh}))
+    elif eng == "hunyuan3d":
+        steps += [StepSpec("shape", "Make the shape (Hunyuan3D 2.1)", "hunyuan3d", "hunyuan3d_mesh", {"steps": 50, "guidance_scale": 5.0, **mesh},
+                           weight=3, models=["hunyuan3d-shape", "birefnet-general"]), *paint_steps(params)]
+    elif eng == "triposg":
+        steps += [StepSpec("shape", "Make the shape (TripoSG)", "triposg", "triposg_mesh",
+                           {"tsg_faces": params["faces"], "steps": 50, "guidance_scale": 7.0}, weight=3, models=["triposg", "rmbg14"]),
+                  *paint_steps(params)]
+    elif eng == "partcrafter":
+        steps.append(StepSpec("parts", "Make the parts (PartCrafter)", "partcrafter", "partcrafter_mesh", {"steps": 50, **mesh}, weight=3,
+                              models=["partcrafter", "birefnet-general"]))
+    else:
+        steps.append(StepSpec("generate", "Make the splat (TripoSplat)", "triposplat", "triposplat_run", {"steps": 20}, weight=3,
+                              models=["triposplat"]))
+    return mesh_extras(steps, params) if eng in MESH_MAKERS else steps
+
+
+TEXT_TO_3D = Pipeline(
+    workspace="3d", task="Make a 3D model from a description",
+    keywords=["text to 3d", "describe", "generate", "model", "prop", "character", "meshy", "figurine", "print"],
+    id="text_to_3d", title="Text → 3D model", group="Generate from words", icon="cube", enhance="object",
+    description="Describe a thing or a figure. It is drawn first, on a plain background, and the drawing becomes a 3D model with the "
+                "engine of your choice. Figures are drawn with their arms away from the body, ready for Auto-rig and Motion → Character.",
+    inputs=[],
+    params=[
+        Param("prompt", "Describe it", "text", "", multiline=True, placeholder="e.g. a hand-cranked brass orrery with six planets on a wooden base"),
+        Param("subject", "It is", "choice", "object", choices=C(("object", "An object"), ("figure", "A figure or character, to be animated"))),
+        Param("look", "Look", "choice", "real",
+              choices=C(("real", "Realistic"), ("toy", "Toy: smooth and simple"), ("clay", "Clay: shape only, for printing"),
+                        ("bronze", "Bronze"), ("wood", "Carved wood"), ("lowpoly", "Low-poly"))),
+        Param("maker", "3D engine", "choice", "trellis2",
+              choices=C(("trellis2", "TRELLIS.2: colours and materials"), ("pixal3d", "Pixal3D: colours, closest to the drawing"),
+                        ("hunyuan3d", "Hunyuan3D 2.1: clean closed shape"), ("triposg", "TripoSG: detailed shape"),
+                        ("partcrafter", "PartCrafter: in separate parts"), ("triposplat", "TripoSplat: Gaussian splat"))),
+        *enhance_params("an exact description of the object"),
+        Param("parts", "Number of parts", "int", 6, min=2, max=16, visible_if={"maker": ["partcrafter"]}),
+        Param("faces", "Max triangles", "int", 200_000, min=2_000, max=2_000_000, step=2_000, visible_if={"maker": [*MESH_MAKERS, "partcrafter"]}),
+        Param("texture", "Colours", "choice", "none", visible_if={"maker": ["hunyuan3d", "triposg"]},
+              choices=C(("none", "None: shape only"), ("trellis2", "Painted by TRELLIS.2"))),
+        Param("texture_size", "Texture size", "choice", 2048, advanced=True, choices=C((1024, "1024"), (2048, "2048"), (4096, "4096"))),
+        Param("model", "Drawing model", "choice", "auto", advanced=True,
+              choices=C(("auto", "Automatic: the best one downloaded"), ("klein", "FLUX.2 klein 4B"), ("zimage", "Z-Image Turbo"),
+                        ("qwen", "Qwen-Image 2512"))),
+        Param("seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True, help="Another number gives another drawing and model."),
+        Param("export_cad", "Also export CAD files (STEP/STL)", "bool", False, visible_if={"maker": MESH_MAKERS}),
+        *cad_params({"export_cad": [True]}),
+        *game_params({"maker": MESH_MAKERS}),
+    ],
+    outputs="picture/*.png and the 3D model (GLB or splat)",
+    notes=["To choose among several drawings first: make them with Text → Image, then ‘Send to…’ an image → 3D tool."],
+    _validate=lambda inputs, params: _need_prompt(params, 3, "Describe the object first."),
+    _build=_text_3d_build, _requirements=lambda i, p: reqs_of(_text_3d_build(i, p)),
+)
+
+
+def _scene_build(inputs, params):
+    steps = []
+    if not _items(inputs, "image"):
+        around = params["view"] != "flat"
+        steps = [*enhance_steps("place" if around else "image", params),
+                 StepSpec("paint", "Paint the 360° picture" if around else "Paint the view", "diffusion", "image_generate",
+                          {"ratio": "360" if around else "3:2", "variants": 1, "steps": 0, "style": "none", "model": "auto", "out_dir": "picture"},
+                          weight=2, **image_models("auto", panorama=around))]
+        if params["sharpen"]:
+            steps.append(StepSpec("upscale", "Sharpen it 2×", "diffusion", "image_upscale", {"factor": 2, "kind": "photo", "seamless": around},
+                                  weight=0.6, models=["realesrgan-x4plus"]))
+    return steps + [StepSpec("scene", "Give it depth", "diffusion", "picture_to_scene", {}, weight=2,
+                             models=["moge2", *(["big-lama"] if params["fill_behind"] else [])])]
+
+
+def _validate_scene(inputs: dict, params: dict) -> None:
+    if not _items(inputs, "image"):
+        _need_prompt(params, 3, "Add a picture, or describe the place.")
+
+
+PICTURE_TO_SCENE = Pipeline(
+    workspace="3d", task="Step into a 360° picture, a photo or a described place",
+    keywords=["360", "panorama", "world", "scene", "vr", "quest", "place", "diorama", "depth", "parallax", "moge", "hunyuanworld", "environment"],
+    id="picture_to_scene", title="360° picture or words → 3D place", group="Generate from one image", icon="glasses", enhance="place",
+    description="Gives a 360° picture real depth, so that a headset shows near things near and the head can move; also turns an ordinary "
+                "photo or painting into a scene you can lean into. Or describe a place and it is painted first. "
+                "Made as a Gaussian splat and as a light mesh for Quest and game engines.",
+    inputs=[InputSpec("image", "360° picture or photo (optional)", ["image"], required=False,
+                      help="A 360° picture is exactly twice as wide as high. Without a picture, describe the place below.")],
+    params=[
+        Param("prompt", "Or describe the place", "text", "", multiline=True,
+              placeholder="e.g. inside a 1920s steam engine hall, tall arched windows, brass and green paint, morning light"),
+        Param("view", "Kind", "choice", "auto",
+              choices=C(("auto", "Automatic"), ("360", "All around (360°)"), ("flat", "One direction, like a photo"))),
+        *enhance_params("a description of everything around the viewer"),
+        Param("scene_detail", "Detail", "choice", 1536,
+              choices=C((1024, "Light: about 0.4 million splats"), (1536, "Standard: about 0.8 million"), (2048, "High: about 1.4 million"),
+                        (3072, "Very high: about 3 million"))),
+        Param("eye_height", "Eyes above the floor", "float", 1.6, min=0, max=100, step=0.1, unit="m",
+              help="360° pictures only. Sets the scale, so that the place feels its real size in a headset. 0 = keep the measured scale."),
+        Param("fill_behind", "Continue the background behind near things", "bool", True,
+              help="Otherwise moving the head shows gaps next to them."),
+        Param("scene_mesh", "Also a light mesh (GLB)", "bool", True),
+        Param("compress", "Also a compressed splat (SPZ)", "bool", True, advanced=True),
+        Param("sharpen", "Sharpen a painted picture 2×", "bool", True, advanced=True),
+        SEED,
+    ],
+    outputs="*_scene.ply, *_scene.spz and *_scene.glb",
+    notes=["For looking around from one spot and moving by about half a metre, not for walking through: one picture holds no more. "
+           "For a place one can walk in, film it and use Photos / video → Gaussian splat."],
+    _validate=_validate_scene, _build=_scene_build, _requirements=lambda i, p: reqs_of(_scene_build(i, p)),
+)
+
+
+ENHANCE_KINDS = C(("image", "A picture"), ("object", "An object for 3D"), ("place", "A 360° place"), ("edit", "A change to a picture"), ("video", "A video clip"), ("song", "A song"),
+                  ("cad", "A CAD part"), ("svg", "A vector drawing"), ("svg-shapes", "A small drawing for OmniSVG"), ("sound", "A sound effect"), ("motion", "A body movement"))
+IMPROVE_PROMPT = Pipeline(
+    workspace="graphics", task="Turn a rough idea into a detailed prompt",
+    keywords=["prompt", "enhance", "improve", "expand", "ideas", "lyrics", "llm", "gemma", "write"],
+    id="improve_prompt", title="Improve a prompt (local AI)", group="Writing", icon="sparkles",
+    description="Write a few words in any language; a local language model turns them into what the chosen tool works "
+                "best with: a detailed picture or video prompt, full lyrics and style for a song, or a complete "
+                "specification for a part. The ✨ button in the other tools does the same and fills in their form.",
+    inputs=[InputSpec("image", "First picture of a video (optional)", ["image"], required=False,
+                      help="Only for ‘A video clip’: the description then starts from what the picture shows.")],
+    params=[
+        Param("enhance_kind", "What it is for", "choice", "image", choices=ENHANCE_KINDS),
+        Param("prompt", "Your idea", "text", "", multiline=True, placeholder="e.g. our dinosaur gallery at night, for a poster"),
+        Param("language", "Lyrics in", "choice", "auto", choices=[], visible_if={"enhance_kind": ["song"]}),
+        Param("duration", "Song length", "int", 0, min=0, max=600, step=5, unit="s", visible_if={"enhance_kind": ["song"]},
+              help="0 = automatic"),
+        Param("llm_model", "Model", "choice", "auto", choices=LLM_CHOICES),
+        Param("style", "Picture style", "choice", "none", choices=IMAGE_STYLES, visible_if={"enhance_kind": ["image"]}),
+        Param("seconds", "Clip length", "int", 5, min=1, max=60, unit="s", visible_if={"enhance_kind": ["video"]}),
+        Param("mode", "Song from", "choice", "describe", advanced=True, visible_if={"enhance_kind": ["song"]},
+              choices=C(("describe", "A description"), ("lyrics", "My lyrics and a style"), ("instrumental", "Instrumental"))),
+        Param("lyrics", "Lyrics", "text", "", multiline=True, visible_if={"mode": ["lyrics"]}),
+        Param("bpm", "Tempo", "int", 0, min=0, max=300, unit="BPM", advanced=True, visible_if={"enhance_kind": ["song"]}),
+        Param("key", "Key", "text", "", advanced=True, visible_if={"enhance_kind": ["song"]}),
+        Param("time_signature", "Time signature", "choice", "auto", advanced=True, visible_if={"enhance_kind": ["song"]},
+              choices=C(("auto", "Automatic"), ("4", "4/4"), ("3", "3/4"), ("6", "6/8"), ("2", "2/4"))),
+        Param("enhance_seed", "Seed", "int", 42, min=0, max=2**31 - 1, advanced=True, help="Change it for another version."),
+    ],
+    outputs="prompt/improved.txt",
+    _build=lambda inputs, params: [StepSpec("enhance", "Improve the prompt", "llm", "enhance_prompt", {}, weight=1,
+                                            models=llm_models(params["llm_model"],
+                                                              "code" if params["enhance_kind"] in ("cad", "svg", "svg-shapes") else "write"))],
+    _requirements=lambda inputs, params: [("llm", llm_models(params["llm_model"], "write"))],
+    _validate=lambda inputs, params: _need_prompt(params, 3, "Write your idea first; a few words are enough."),
+)
+IMPROVE_PROMPT.params[2].choices = SONG_LANGS
+
 CATALOG: dict[str, Pipeline] = {p.id: p for p in (PHOTOS_TO_SPLAT, IMAGE_TO_MESH, IMAGE_TO_MESH_TRIPO, IMAGE_TO_SPLAT,
                                                    STEREO, FOURD, TEXT_TO_CAD, MESH_TO_CAD, PARAMETRIC_CAD, GAME_READY,
                                                    AUTO_RIG, SCAN_OPTIMISE, SPLAT_FINISH, EXHIBIT_PACKAGE, ARCHIVE,
                                                    TEXT_TO_SVG, IMAGE_TO_SVG, TEXT_TO_SONG, SONG_EDIT,
                                                    TEXT_TO_SPEECH, TRANSCRIBE, STEMS, AUDIO_FINISH, AUDIO_MIX,
                                                    LYRIC_VIDEO, SOUND_EFFECTS, LEARN_STYLE, CLONE_VOICE,
-                                                   VOICE_CHANGER)}
+                                                   VOICE_CHANGER, IMPROVE_PROMPT, TEXT_TO_IMAGE, EDIT_IMAGE,
+                                                   FILL_IMAGE, CUTOUT, UPSCALE_IMAGE, TEXT_TO_VIDEO, UPSCALE_VIDEO,
+                                                   STORY_FILM, TEXT_TO_MOTION, VIDEO_TO_MOTION, ANIMATE_CHARACTER,
+                                                   VIDEO_TO_ANIMATED_3D, TEXT_TO_ANIMATED_3D, CUTOUT_VIDEO,
+                                                   IMAGE_TO_MESH_PIXAL, IMAGE_TO_SHAPE_HUNYUAN, IMAGE_TO_PARTS, TEXT_TO_3D,
+                                                   PICTURE_TO_SCENE)}

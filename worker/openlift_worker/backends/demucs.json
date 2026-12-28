@@ -14,8 +14,21 @@
   "recommended_ram_gb": 16,
   "licence_class": "unverified",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.2. The separation code was run here with an untrained model of the same architecture (real Demucs library, CPU); the GPU smoke test (`stems` case) is the first run with the real weights."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-21",
+    "runs": [
+      {
+        "what": "Vocals, drums, bass and other",
+        "seconds": 9,
+        "pipelines": [
+          "stems"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

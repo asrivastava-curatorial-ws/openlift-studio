@@ -13,8 +13,21 @@
   "recommended_ram_gb": 8,
   "licence_class": "foss",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.0; checked on synthetic turntable photos (median IoU 0.94)."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "Photos → splat with the background removed",
+        "seconds": 799,
+        "pipelines": [
+          "photos_to_splat"
+        ]
+      }
+    ]
   },
   "upstream": [
     {

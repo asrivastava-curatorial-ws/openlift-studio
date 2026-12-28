@@ -163,23 +163,6 @@ def test_svg_sanitiser_keeps_plain_editable_svg():
             sv.clean_text(broken)
 
 
-FAKE_LLAMA = '''
-import json, os
-_replies = json.load(open(os.environ["FAKE_LLM_REPLIES"]))
-_seen = []
-def llama_supports_gpu_offload():
-    return False
-__version__ = "fake"
-class Llama:
-    def __init__(self, model_path, n_ctx, n_gpu_layers, seed, verbose):
-        assert model_path.endswith(".gguf")
-    def create_chat_completion(self, messages, **kw):
-        _seen.append(messages)
-        json.dump([m["content"] for m in messages], open(os.environ["FAKE_LLM_SEEN"], "w"))
-        text = _replies[min(len(_seen) - 1, len(_replies) - 1)]
-        for i in range(0, len(text), 9):
-            yield {"choices": [{"delta": {"content": text[i:i + 9]}}]}
-'''
 GOOD_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
   <g id="background"><rect x="0" y="0" width="400" height="200" rx="16" fill="#1f4e8c"/></g>
   <g id="text"><text x="30" y="120" font-family="Arial, Helvetica, sans-serif" font-size="48" fill="#ffffff">Gallery 3</text></g>
@@ -187,27 +170,17 @@ GOOD_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 200">
 
 
 def test_text_to_svg_repairs_then_writes(tmp_path):
-    fake = tmp_path / "fake"
-    fake.mkdir()
-    (fake / "llama_cpp.py").write_text(textwrap.dedent(FAKE_LLAMA))
-    (tmp_path / "m").mkdir()
-    (tmp_path / "m" / "qwen2.5-coder-7b-instruct-q4_k_m.gguf").write_bytes(b"GGUF")
+    from llm_helpers import metrics_of, outputs_of, run_llm_adapter
     broken = GOOD_SVG.replace(' viewBox="0 0 400 200"', "").replace('<rect x="0"', '<path d="L 0 0"/><rect x="0"')
-    (tmp_path / "replies.json").write_text(json.dumps([f"```svg\n{broken}\n```", f"Sure:\n```svg\n{GOOD_SVG}\n```"]))
-    job = tmp_path / "job"
-    spec = {"job_dir": str(job), "step_dir": str(job / "steps" / "draw"), "inputs": {}, "outputs": {},
-            "params": {"prompt": "A blue sign saying Gallery 3", "model": "qwen25-coder-7b", "attempts": 3, "ratio": "auto",
-                       "width_mm": 300, "height_mm": 150, "max_tokens": 64},
-            "models": {"qwen25-coder-7b": str(tmp_path / "m")}}
-    ev = run(sys.executable, "text_to_svg", spec, tmp_path,
-             env={"PYTHONPATH": str(fake), "FAKE_LLM_REPLIES": str(tmp_path / "replies.json"), "FAKE_LLM_SEEN": str(tmp_path / "seen.json")})
-    svg = Path(outputs(ev)["svg_path"])
-    text = svg.read_text()
+    r, ev, _, calls = run_llm_adapter(
+        tmp_path, "text_to_svg", {"prompt": "A blue sign saying Gallery 3", "model": "auto", "attempts": 3, "ratio": "auto",
+                                  "width_mm": 300, "height_mm": 150},
+        {"text": [f"```svg\n{broken}\n```", f"Sure:\n```svg\n{GOOD_SVG}\n```"]})
+    assert r.returncode == 0, r.stdout[-1500:] + r.stderr[-1500:]
+    text = Path(outputs_of(ev)["svg_path"]).read_text()
     assert text.startswith('<?xml version="1.0"') and 'width="300mm"' in text and ">Gallery 3</text>" in text
-    metrics = {e["key"]: e["value"] for e in ev if e["type"] == "metric"}
-    assert metrics["attempts"] == 2 and metrics["groups"] == 2
-    seen = json.loads((tmp_path / "seen.json").read_text())
-    assert "viewBox" in seen[-1] and "line" not in seen[-1][:0]   # the repair request names the problem
+    assert metrics_of(ev)["attempts"] == 2 and metrics_of(ev)["groups"] == 2
+    assert "viewBox" in calls[-1]["messages"][-1]["content"]                    # the repair request names the problem
 
 
 # ----------------------------------------------------------------------------- pipelines

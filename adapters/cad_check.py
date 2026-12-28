@@ -4,7 +4,8 @@ Environment: cad.   Usage: python cad_check.py <program.py> <out_dir> [timeout_s
 
 Prints one JSON line, either
   {"ok": true, "solids": n, "faces": n, "volume_mm3": v, "size_mm": [x, y, z], "step": path, "stl": path,
-   "skipped": [{"op": "fillet" | "chamfer", "line": n, "error": "..."}]}
+   "holes": [{"diameter", "count", "segments", "through", "depth"}], "cylinders": [{"diameter", "count"}],
+   "views": path of a picture of the part, "skipped": [{"op": "fillet" | "chamfer", "line": n, "error": "..."}]}
 or
   {"ok": false, "stage": "check" | "run" | "shape" | "timeout", "error": "...", "line": n | null}
 
@@ -178,6 +179,71 @@ def lenient_kwargs(cq, skipped: list) -> None:
         setattr(cq.Workplane, name, wrapped)
 
 
+def measure(shape) -> tuple[list[dict], list[dict]]:
+    """(round holes, round outsides) of the solid, by diameter. A hole is a full cylinder whose surface faces
+    its own axis; rounded corners and slot ends are only part of a turn and do not count."""
+    import math
+
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN, TopAbs_REVERSED
+
+    groups: dict = {}
+    for face in shape.Faces():
+        if face.geomType() != "CYLINDER":
+            continue
+        surf = BRepAdaptor_Surface(face.wrapped)
+        cyl = surf.Cylinder()
+        ax, r = cyl.Axis(), cyl.Radius()
+        d, o = ax.Direction(), ax.Location()
+        dv, ov = [d.X(), d.Y(), d.Z()], [o.X(), o.Y(), o.Z()]
+        lead = max(range(3), key=lambda i: abs(dv[i]))
+        flip = -1 if dv[lead] < 0 else 1
+        dv = [flip * x for x in dv]
+        t0 = sum(a * b for a, b in zip(ov, dv))
+        foot = [a - t0 * b for a, b in zip(ov, dv)]
+        concave = (face.wrapped.Orientation() == TopAbs_REVERSED) == bool(cyl.Position().Direct())
+        key = (concave, round(r, 3), tuple(round(x, 3) + 0.0 for x in dv), tuple(round(x, 2) + 0.0 for x in foot))
+        v = sorted((t0 + flip * surf.FirstVParameter(), t0 + flip * surf.LastVParameter()))
+        groups.setdefault(key, []).append((v[0], v[1], surf.LastUParameter() - surf.FirstUParameter()))
+    solids = [s.wrapped for s in shape.Solids()]
+
+    def filled(foot, dv, t) -> bool:
+        p = gp_Pnt(*[a + t * b for a, b in zip(foot, dv)])
+        return any(BRepClass3d_SolidClassifier(s, p, 1e-6).State() == TopAbs_IN for s in solids)
+
+    holes: dict = {}
+    outsides: dict = {}
+    for (concave, r, dv, foot), parts in groups.items():
+        parts.sort()
+        runs: list[list[float]] = []                 # stretches along the axis: [from, to, turn]
+        for lo, hi, turn in parts:
+            if runs and lo <= runs[-1][1] + 1e-3:
+                same = abs(lo - runs[-1][0]) < 1e-3 and abs(hi - runs[-1][1]) < 1e-3
+                runs[-1][2] = runs[-1][2] + turn if same else max(runs[-1][2], turn)
+                runs[-1][1] = max(runs[-1][1], hi)
+            else:
+                runs.append([lo, hi, turn])
+        full = [x for x in runs if x[2] > 2 * math.pi * 0.9]
+        if not full:
+            continue
+        dia = round(2 * r, 3)
+        if not concave:
+            outsides.setdefault(dia, set()).add((dv, foot))
+            continue
+        eps = max(0.02, 0.02 * r)
+        lo, hi = full[0][0], full[-1][1]
+        through = not filled(foot, dv, lo - eps) and not filled(foot, dv, hi + eps)
+        h = holes.setdefault(dia, {"diameter": dia, "count": 0, "segments": 0, "through": True, "depth": 0.0})
+        h["count"] += 1
+        h["segments"] += len(full)
+        h["through"] = h["through"] and through
+        h["depth"] = round(max(h["depth"], hi - lo), 3)
+    return (sorted(holes.values(), key=lambda h: h["diameter"]),
+            [{"diameter": k, "count": len(v)} for k, v in sorted(outsides.items())])
+
+
 def run_child(code_path: str, out_dir: str, lenient: bool = False) -> dict:
     import builtins
     import math
@@ -250,8 +316,18 @@ def run_child(code_path: str, out_dir: str, lenient: bool = False) -> dict:
     cq.exporters.export(shape, str(step))
     tol = max(0.005, min(0.5, max(size) * 0.0005))
     cq.exporters.export(shape, str(stl), tolerance=tol, angularTolerance=0.2)
+    holes, cylinders, views = [], [], None
+    try:                                             # helps to judge the part; never a reason to refuse it
+        holes, cylinders = measure(shape)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import _views
+        if _views.sheet(stl, out / "views.png"):
+            views = str(out / "views.png")
+    except Exception as e:  # noqa: BLE001
+        print(f"(could not measure or draw the part: {type(e).__name__}: {e})", file=sys.stderr)
     return {"ok": True, "solids": len(solids), "faces": len(shape.Faces()), "volume_mm3": round(volume, 3),
-            "size_mm": size, "step": str(step), "stl": str(stl), "skipped": skipped}
+            "size_mm": size, "step": str(step), "stl": str(stl), "holes": holes, "cylinders": cylinders,
+            "views": views, "skipped": skipped}
 
 
 def check(code_path: str, out_dir: str, timeout: float = 90.0, lenient: bool = False) -> dict:

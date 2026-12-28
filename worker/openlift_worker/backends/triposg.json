@@ -11,11 +11,11 @@
   "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Image → detailed mesh", "seconds": 120, "pipelines": ["image_to_mesh_tripo"]}]},
   "upstream": [
     {"name": "TripoSG (VAST / Tripo)", "url": "https://github.com/VAST-AI-Research/TripoSG", "version": "fc5c409 (2025-04-18)", "license": "MIT"},
-    {"name": "diso (iso-surface extraction)", "url": "https://github.com/SarahWeiii/diso", "version": "0.1.4", "license": "Apache-2.0"},
+    {"name": "diso (iso-surface extraction)", "url": "https://github.com/SarahWeiii/diso", "version": "0.1.4", "license": "CC BY-NC 4.0 (non-commercial)"},
     {"name": "BRIA RMBG-1.4 (background removal)", "url": "https://huggingface.co/briaai/RMBG-1.4", "version": "", "license": "bria-rmbg-1.4 (non-commercial)"}
   ],
-  "license": "MIT (code + TripoSG weights); RMBG-1.4 non-commercial",
-  "license_notes": "Background removal uses BRIA RMBG-1.4 (non-commercial licence), as in TripoSG's own scripts. For commercial work, give it images that already have a transparent background: RMBG is then skipped.",
+  "license": "MIT (code + TripoSG weights); diso and RMBG-1.4 non-commercial",
+  "license_notes": "Two parts allow non-commercial use only: diso (CC BY-NC 4.0), with which TripoSG turns every result into a mesh, and BRIA RMBG-1.4, which removes the background as in TripoSG's own scripts. For commercial work use Image → model in parts or Image → Gaussian splat; both are MIT.",
   "non_commercial": true,
   "platforms": ["linux"],
   "requires_gpu": true,

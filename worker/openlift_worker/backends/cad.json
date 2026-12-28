@@ -8,7 +8,58 @@
   "min_ram_gb": 8,
   "recommended_ram_gb": 16,
   "licence_class": "foss",
-  "validation": {"status": "validated", "tiers": ["consumer_plus"], "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04", "date": "2026-12-08", "runs": [{"what": "Mesh → coloured STEP", "seconds": 79, "pipelines": ["mesh_to_cad"]}, {"what": "Mesh → Unreal asset", "seconds": 19, "pipelines": ["game_ready"]}]},
+  "validation": {
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-08",
+    "runs": [
+      {
+        "what": "Mesh → coloured STEP",
+        "seconds": 79,
+        "pipelines": [
+          "mesh_to_cad"
+        ]
+      },
+      {
+        "what": "Mesh → Unreal asset",
+        "seconds": 19,
+        "pipelines": [
+          "game_ready"
+        ]
+      },
+      {
+        "what": "Scan made light for the web: baked, Draco and WebP, LODs",
+        "seconds": 18,
+        "pipelines": [
+          "scan_optimise"
+        ]
+      },
+      {
+        "what": "Splat cleaned, cropped and compressed",
+        "seconds": 28,
+        "pipelines": [
+          "splat_finish"
+        ]
+      },
+      {
+        "what": "Exhibit in three languages",
+        "seconds": 2,
+        "pipelines": [
+          "exhibit_package"
+        ]
+      },
+      {
+        "what": "BagIt package with report",
+        "seconds": 3,
+        "pipelines": [
+          "archive"
+        ]
+      }
+    ]
+  },
   "upstream": [
     {
       "name": "CadQuery",

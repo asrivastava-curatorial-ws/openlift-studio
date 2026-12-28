@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError, fileUrl, Json, pickPaths, reveal } from "../api";
-import { go, openInViewer, toast, useStore, ViewTarget } from "../store";
+import { go, openInViewer, toast, useStore, viewOf, ViewTarget } from "../store";
 import type { Loaded, Stage, Up } from "../viewer/stage";
 import { SendToMenu } from "./common";
 import { FsBrowser } from "./FsBrowser";
@@ -8,7 +8,7 @@ import { Icon } from "./Icon";
 import { AnnotationTools } from "./ViewerTools";
 import { AudioView } from "./AudioView";
 
-const MODEL_RE = /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|splat|spz|ksplat|sog)$/i;
+const MODEL_RE = /\.(glb|gltf|vrm|obj|stl|ply|fbx|dae|3mf|splat|spz|ksplat|sog|bvh)$/i;
 // Converted to .glb by the worker first (CAD in the CAD tool's environment, the rest in Blender's).
 const CAD_RE = /\.(step|stp|iges|igs|brep|brp)$/i;
 const CONVERT_RE = /\.(step|stp|iges|igs|brep|brp|usdz|usd|usda|usdc|blend|abc)$/i;
@@ -16,7 +16,7 @@ const VIDEO_RE = /\.(mp4|webm|mov|m4v|mkv)$/i;
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp|svg)$/i;
 const TEXT_RE = /\.(py|json|txt|log|csv|mtl|lrc|srt|vtt)$/i;
 const AUDIO_RE = /\.(wav|flac|mp3|ogg|m4a|opus)$/i;
-const OPEN_EXT = ["glb", "gltf", "vrm", "obj", "stl", "ply", "fbx", "dae", "3mf", "splat", "spz", "ksplat", "sog",
+const OPEN_EXT = ["glb", "gltf", "vrm", "obj", "stl", "ply", "fbx", "dae", "3mf", "bvh", "splat", "spz", "ksplat", "sog",
   "step", "stp", "iges", "igs", "brep", "brp", "usdz", "usd", "usda", "usdc", "blend", "abc",
   "json", "mp4", "webm", "mov", "m4v", "mkv", "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "py", "txt", "log", "csv", "mtl",
   "wav", "flac", "mp3", "ogg", "m4a", "opus", "lrc"];
@@ -73,6 +73,7 @@ function kindOf(path: string): string {
   if (/sequence\.json$/i.test(path)) return "splat4d";
   if (/\.(splat|spz|ksplat|sog)$/i.test(path)) return "splat";
   if (CAD_RE.test(path)) return "cad";
+  if (/\.bvh$/i.test(path)) return "motion";
   if (MODEL_RE.test(path) || CONVERT_RE.test(path)) return "mesh";
   if (VIDEO_RE.test(path)) return "video";
   if (IMAGE_RE.test(path)) return "image";
@@ -108,7 +109,7 @@ export function Viewer() {
           {recent.length > 0 && (
             <select class="btn small" style={{ width: 220 }} value="" onChange={(e) => {
               const a = recent[Number((e.target as HTMLSelectElement).value)];
-              if (a) openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up });
+              if (a) openInViewer(viewOf(a));
             }}>
               <option value="">Recent results…</option>
               {recent.map((a, i) => <option key={a.path} value={String(i)}>{a.label} — {a.job}</option>)}
@@ -133,12 +134,12 @@ function Welcome({ recent }: { recent: Json[] }) {
       <div class="center" style={{ pointerEvents: "auto" }}>
         <div class="col" style={{ alignItems: "center", gap: 10, maxWidth: 520 }}>
           <Icon name="cube" size={36} />
-          <div>Open a splat, 4D sequence, mesh, CAD model, point cloud, stereo video or image — from OpenLift or anywhere else.</div>
+          <div>Open a splat, 4D sequence, mesh, CAD model, body motion, point cloud, stereo video or image — from OpenLift or anywhere else.</div>
           <div class="small">Splats: .ply .splat .spz .ksplat .sog · Meshes: .glb .gltf .obj .stl .ply .fbx .dae .3mf .vrm · CAD: .step .iges .brep ·
-            USD &amp; Blender: .usdz .usd .blend .abc · 4D: sequence.json</div>
+            USD &amp; Blender: .usdz .usd .blend .abc · Motion: .bvh · 4D: sequence.json</div>
           <div class="small muted">CAD files open once the CAD engine is installed (Engines); USD and .blend files need the Blender engine.</div>
           {recent.slice(0, 6).map((a) => (
-            <button key={a.path} class="btn small" style={{ maxWidth: 480 }} onClick={() => openInViewer({ path: a.path, kind: a.kind, label: a.label, up: a.up })}>
+            <button key={a.path} class="btn small" style={{ maxWidth: 480 }} onClick={() => openInViewer(viewOf(a))}>
               <Icon name={a.kind === "splat" || a.kind === "splat4d" ? "sparkles" : a.kind === "video" ? "play" : a.kind === "audio" ? "music" : "cube"} size={13} />
               <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{a.label} · {a.job}</span>
             </button>
@@ -160,14 +161,54 @@ function Body({ t }: { t: ViewTarget }) {
       </div>
     </div>
   );
-  if (m === "image") return (
-    <div class="viewer" style={{ display: "grid", placeItems: "center" }}>
-      <img src={fileUrl(t.path)} alt={t.label || ""} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain" }} />
-    </div>
-  );
+  if (m === "image") return <ImageView t={t} />;
   if (m === "audio") return <AudioView t={t} />;
   if (m === "text") return <TextView t={t} />;
   return <div class="empty">This file type can't be previewed here. Use “Show in folder” to open it in another program.</div>;
+}
+
+/** A picture; with the original it was made from, a line to drag between before and after. */
+function ImageView({ t }: { t: ViewTarget }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [at, setAt] = useState(50);
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  const [real, setReal] = useState<{ w: number; h: number } | null>(null);
+  const [show, setShow] = useState(!!t.before);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || !real) return;
+    const fit = () => {
+      const k = Math.min(el.clientWidth / real.w, el.clientHeight / real.h);
+      setSize({ w: Math.round(real.w * k), h: Math.round(real.h * k) });
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [real]);
+  const move = (e: PointerEvent) => {
+    if (e.buttons !== 1) return;
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    setAt(Math.min(100, Math.max(0, ((e.clientX - r.left) / r.width) * 100)));
+  };
+  return (
+    <div class="viewer image-view" ref={box}>
+      <div class={`img-stage ${t.before && show ? "cmp" : ""}`} style={size ? { width: size.w, height: size.h } : undefined}
+        onPointerDown={(e) => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); move(e); }} onPointerMove={move}>
+        <img src={fileUrl(t.path)} alt={t.label || ""} draggable={false}
+          onLoad={(e) => { const i = e.target as HTMLImageElement; if (i.naturalWidth) setReal({ w: i.naturalWidth, h: i.naturalHeight }); }} />
+        {t.before && show && <>
+          <img class="before" src={fileUrl(t.before)} alt="Before" draggable={false} style={{ clipPath: `inset(0 ${100 - at}% 0 0)` }} onError={() => setShow(false)} />
+          <div class="split" style={{ left: `${at}%` }}><span>◂▸</span></div>
+          <span class="tag l">before</span><span class="tag r">after</span>
+        </>}
+      </div>
+      <div class="img-info panel small muted">
+        {real ? `${real.w} × ${real.h} px` : ""}
+        {t.before && <button class="btn small" onClick={() => setShow(!show)}>{show ? "Only the result" : "Compare with before"}</button>}
+      </div>
+    </div>
+  );
 }
 
 function TextView({ t }: { t: ViewTarget }) {
@@ -206,6 +247,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [cams, setCams] = useState({ n: 0, i: 0 });
+  const [anim, setAnim] = useState({ clip: 0, time: 0, length: 0, paused: false });
   const [tris, setTris] = useState<number | null>(null);
   const [upByUser, setUpByUser] = useState(0);
   // the hotspot / measure tools sit just under the controls panel, which can wrap onto more lines
@@ -233,6 +275,12 @@ function Scene3D({ t }: { t: ViewTarget }) {
         s = new mod.Stage(host.current);
         stage.current = s;
         s.onFrame = (i) => setFrame(i);
+        let shown = 0;
+        s.onTime = (time) => {
+          if (Math.abs(time - shown) < 0.05 && time !== 0) return;      // twenty updates a second are enough for the slider
+          shown = time;
+          setAnim((a) => ({ ...a, time }));
+        };
         let url = fileUrl(t.path), name = base(t.path);
         let extra: [string, string][] = [];
         let convertedUp: Up | null = null;
@@ -253,12 +301,14 @@ function Scene3D({ t }: { t: ViewTarget }) {
         if (extra.length) res = { ...res, info: [...res.info.filter(([k]) => !(k === "Size" && extra.some(([e]) => e === "Size (mm)"))), ...extra] };
         s.setUp(initialUp);
         setUp(initialUp);
-        s.frameView();
-        if (res.kind === "splat" || res.kind === "splat4d" || res.kind === "points") {
+        if (t.inside) s.setInside(true);
+        else s.frameView();
+        if (res.duration) setAnim((a) => ({ ...a, length: res.duration! }));
+        if (t.inside || res.kind === "splat" || res.kind === "splat4d" || res.kind === "points") {
           s.setGrid(false);
           setOpts((o) => ({ ...o, grid: false }));
         }
-        if (res.kind === "splat") {
+        if (res.kind === "splat" && !t.inside) {
           // OpenLift captures ship their training cameras: start from the first photo's viewpoint.
           const dir = t.path.replace(/[\\/][^\\/]*$/, "");
           const sep = t.path.includes("/") ? "/" : "\\";
@@ -345,7 +395,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
         <>
           <div class="hud">
             <div class="panel col" style={{ gap: 2, minWidth: 200 }}>
-              <div class="row"><span class="badge info">{info.kind === "splat4d" ? "4D splat" : info.kind === "splat" ? "Gaussian splat" : info.kind === "points" ? "Point cloud" : "Mesh"}</span></div>
+              <div class="row"><span class="badge info">{info.kind === "motion" ? "Body motion" : info.kind === "splat4d" ? "4D splat" : info.kind === "splat" ? "Gaussian splat" : info.kind === "points" ? "Point cloud" : "Mesh"}</span></div>
               <dl class="kv" style={{ gridTemplateColumns: "auto 1fr", marginTop: 4 }}>
                 {info.info.map(([k, v]) => [<dt key={k}>{k}</dt>, <dd key={k + "v"}>{k === "Triangles" && tris !== null ? tris.toLocaleString("en-US") : v}</dd>])}
               </dl>
@@ -372,7 +422,7 @@ function Scene3D({ t }: { t: ViewTarget }) {
               <label class="check small"><input type="checkbox" checked={opts.grid} onChange={(e) => set({ grid: (e.target as HTMLInputElement).checked })} /> Grid</label>
               <label class="check small"><input type="checkbox" checked={opts.rotate} onChange={(e) => set({ rotate: (e.target as HTMLInputElement).checked })} /> Turntable</label>
               {info.kind === "mesh" && <label class="check small"><input type="checkbox" checked={opts.wire} onChange={(e) => set({ wire: (e.target as HTMLInputElement).checked })} /> Wireframe</label>}
-              {info.hasBones && <label class="check small"><input type="checkbox" checked={opts.bones} onChange={(e) => set({ bones: (e.target as HTMLInputElement).checked })} /> Skeleton</label>}
+              {info.hasBones && info.kind !== "motion" && <label class="check small"><input type="checkbox" checked={opts.bones} onChange={(e) => set({ bones: (e.target as HTMLInputElement).checked })} /> Skeleton</label>}
               {info.hasCollision && <label class="check small"><input type="checkbox" checked={opts.collision} onChange={(e) => set({ collision: (e.target as HTMLInputElement).checked })} /> Collision hulls</label>}
               {(info.lods || 0) > 1 && (
                 <label class="check small">LOD
@@ -387,6 +437,29 @@ function Scene3D({ t }: { t: ViewTarget }) {
                 </label>
               )}
             </div>
+            {anim.length > 0 && (
+              <div class="panel row anim-bar" style={{ flex: 1, gap: 10, flexWrap: "nowrap" }}>
+                <button class="btn small" onClick={() => { const paused = !anim.paused; stage.current?.setAnimationPaused(paused); setAnim({ ...anim, paused }); }}>
+                  <Icon name={anim.paused ? "play" : "stop"} size={13} /> {anim.paused ? "Play" : "Pause"}
+                </button>
+                {(info.clips?.length || 0) > 1 && (
+                  <select value={String(anim.clip)} style={{ width: "auto", maxWidth: 220 }} title="Motions in this file" onChange={(e) => {
+                    const clip = Number((e.target as HTMLSelectElement).value);
+                    const length = stage.current?.playClip(clip) || 0;
+                    setAnim({ clip, time: 0, length, paused: false });
+                  }}>
+                    {info.clips!.map((c, i) => <option key={i} value={String(i)}>{c}</option>)}
+                  </select>
+                )}
+                <input type="range" min={0} max={anim.length} step={0.01} value={Math.min(anim.time, anim.length)} style={{ flex: 1 }} onInput={(e) => {
+                  const time = Number((e.target as HTMLInputElement).value);
+                  stage.current?.setAnimationPaused(true);
+                  stage.current?.seek(time);
+                  setAnim({ ...anim, time, paused: true });
+                }} />
+                <span class="small muted" style={{ minWidth: 84, textAlign: "right" }}>{anim.time.toFixed(1)} / {anim.length.toFixed(1)} s</span>
+              </div>
+            )}
             {info.kind === "splat4d" && (
               <div class="panel row" style={{ flex: 1, gap: 10, flexWrap: "nowrap" }}>
                 <button class="btn small" onClick={() => { const p = !playing; setPlaying(p); if (stage.current) stage.current.playing = p; }}>
@@ -397,7 +470,8 @@ function Scene3D({ t }: { t: ViewTarget }) {
                 <span class="small muted" style={{ minWidth: 90, textAlign: "right" }}>frame {frame + 1}/{info.frames}</span>
               </div>
             )}
-            <span class="small muted right" style={{ textShadow: "0 1px 2px #000" }}>drag: orbit · right-drag: pan · wheel: zoom</span>
+            <span class={t.inside ? "small right panel" : "small muted right"} style={t.inside ? undefined : { textShadow: "0 1px 2px #000" }}>
+              {t.inside ? "drag: look around · right-drag: lean · wheel: zoom" : "drag: orbit · right-drag: pan · wheel: zoom"}</span>
           </div>
         </>
       )}

@@ -15,8 +15,43 @@
   "offload_min_vram_gb": 6,
   "licence_class": "foss",
   "validation": {
-    "status": "untested",
-    "notes": "New in 2.1. Built against ACE-Step's API and tested here with a scripted stand-in; the GPU smoke test (`song` case) is the first real run."
+    "status": "validated",
+    "tiers": [
+      "consumer_plus"
+    ],
+    "hardware": "NVIDIA RTX A4000 16 GB · driver 580.196.07 · Kubuntu 24.04",
+    "date": "2026-12-22",
+    "runs": [
+      {
+        "what": "30 s song in Hindi and English, 2 versions",
+        "seconds": 73,
+        "pipelines": [
+          "text_to_song"
+        ]
+      },
+      {
+        "what": "Song from a description",
+        "seconds": 68,
+        "pipelines": [
+          "text_to_song"
+        ]
+      },
+      {
+        "what": "Restyle a song",
+        "seconds": 17,
+        "pipelines": [
+          "song_edit"
+        ]
+      },
+      {
+        "what": "House style, 100 epochs, and a song in it",
+        "seconds": 439,
+        "pipelines": [
+          "learn_style"
+        ]
+      }
+    ],
+    "notes": "Songs with the standard model in 2.2. New in 2.7 and not yet run on a GPU: the XL SFT model, the 4B planner, versions ranked by how clearly they are sung."
   },
   "upstream": [
     {
@@ -241,6 +276,39 @@
       "required": false,
       "default": false,
       "description": "Optional. Choose ‘XL’ in the song tools to use it."
+    },
+    {
+      "id": "acestep-xl-sft",
+      "title": "XL SFT DiT (4B): best quality",
+      "repo": "ACE-Step/acestep-v15-xl-sft",
+      "revision": "d06de46b4622f781cf07f4a013a67d591ca52819",
+      "allow_patterns": [
+        "*.json",
+        "*.py",
+        "*.safetensors",
+        "silence_latent.pt"
+      ],
+      "size_gb": 18.6,
+      "license": "MIT",
+      "required": false,
+      "default": false,
+      "description": "ACE-Step's highest-quality song model: 50 steps instead of 8 and it follows the style more closely. 12 GB of GPU memory or more; several times slower than turbo."
+    },
+    {
+      "id": "acestep-lm-4b",
+      "title": "Planner 4B (largest)",
+      "repo": "ACE-Step/acestep-5Hz-lm-4B",
+      "allow_patterns": [
+        "*.json",
+        "*.safetensors",
+        "*.txt",
+        "*.jinja"
+      ],
+      "size_gb": 7.9,
+      "license": "MIT",
+      "required": false,
+      "default": false,
+      "description": "Plans melody and arrangement better than the 1.7B planner, above all for less common styles. For 20 GB GPUs; tight on 16 GB."
     }
   ],
   "verify": "import torch, acestep; from acestep.handler import AceStepHandler; from acestep.llm_inference import LLMHandler; from acestep.inference import generate_music, create_sample; print('torch', torch.__version__, torch.cuda.is_available())",

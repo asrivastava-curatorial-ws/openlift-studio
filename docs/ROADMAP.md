@@ -84,50 +84,97 @@ Demucs), all watermarked with PerTh.
 - Cloned voices in the Exhibit packager's spoken texts.
 - Singing in a cloned voice (Seed-VC's singing voice conversion; GPL-3.0).
 
-## 2.4 — Image Studio
+## 2.7 — Pictures, video, animation and more 3D (released)
 
-Text/image → image, inpainting, upscaling and background removal:
+2.4 to 2.7 were built together and came out as one release. Everything new is marked as not yet tested on
+real hardware until the GPU smoke test has run it on the reference PC.
 
-- 16 GB: FLUX.1-schnell, and Qwen-Image through Nunchaku INT4 or GGUF with offload;
-- big-GPU tiers: Qwen-Image in bf16.
+### Songs and Text → CAD, better (asked for after 2.3)
 
-## 2.5 — Animation and production
+- **Prompt improver**, optional and off until ticked: a local language model writes the full song (lyrics,
+  style note, tempo, key), the complete specification of a part, or the detailed prompt of a picture, an
+  edit, a video, a motion, an object or a place. Its result can be read and changed before anything is made.
+- **Stronger models:** Gemma 4 12B by default and Qwen3.6 35B as an option for CAD, drawings and writing;
+  ACE-Step's XL SFT model and 4B planner for songs. Song versions are ranked by how clearly they are sung.
+- **Text → CAD checks itself:** size, holes, round outsides and every stated dimension are measured on the
+  finished part and compared with the description; models with vision look at it from four sides.
 
-- Storyboard → shot list → sequential generation, with animation-style presets.
-- Motion: HY-Motion 1.0 and Puppeteer are added as Experimental, and only after a 16 GB run. The
-  16 GB fallback is video pose (MediaPipe) → BVH → retarget onto UniRig skeletons.
+### 2.4 — Image Studio
 
-## 2.6 — Video
+Text → Image (FLUX.2 klein 4B, Z-Image Turbo, Qwen-Image 2512; 360° pictures), Edit by instruction
+(FLUX.2 klein, Qwen-Image-Edit 2511), Change part of a picture (LaMa, FLUX.2 klein; painted, or found by name
+with Grounding DINO and SAM 2.1), Cut out (BiRefNet), Enlarge (Real-ESRGAN).
 
-- 16 GB: Wan 2.2 TI2V-5B, HunyuanVideo 1.5 (offload) and LTX-Video 2B. Clips of about 5 s, chained
-  from the last frame for 15 s.
-- Kept for bigger PCs: Wan 2.2 14B, LTX-2 and HunyuanVideo 13B, each enabled per tier after a real run.
+- FLUX.1-schnell, planned here earlier, was replaced by FLUX.2 klein 4B: newer, also Apache-2.0, and it
+  edits as well.
+- The Qwen models run as 4-bit GGUF with the text encoder moved out of the way, not through Nunchaku.
 
-## 2.7 — More 3D
+### 2.5 — Animation and production
 
-All candidates; each needs a licence check and a 16 GB run:
+Story → Animated film (storyboard → shots → clips → narration, music, subtitles, titles), Text → Body motion,
+Video → Body motion, Motion → Character.
 
-| Candidate | Use | Notes |
+- **NVIDIA Kimodo** makes motion from text, instead of HY-Motion 1.0: that needs 24 to 26 GB.
+- **Not added: Puppeteer.** It is tied to an old PyTorch; UniRig already rigs characters here.
+- The planned fallback, video pose → BVH → retarget, is there and needs no GPU.
+
+### 2.6 — Video
+
+Text or picture → Video with FastWan 2.2 5B (3 steps), Wan 2.2 5B and HunyuanVideo 1.5 (480p, from a
+picture), 2 to 15 s chained from the last frame; Enlarge and sharpen video with SeedVR2 3B.
+
+- **Not added: LTX-Video 2B** (its licence was not reviewed, and Wan and Hunyuan cover the same use) and
+  **LTX-2.x** (laid out for 32 GB cards).
+
+### 2.7 — More 3D
+
+| Candidate | Verdict | Why |
 |---|---|---|
-| Hunyuan3D 2.1 | shape generation | texturing needs a bigger card |
-| PartPacker | part-level generation | |
-| Pixal3D | 3D generation | |
-| SAM 3D Objects | 3D from a selected object | 16 GB fallback: SAM 2 masks + TRELLIS.2 |
-| HunyuanWorld 1.0 | world generation | 16 GB fallback: panorama → depth → splat |
-| Refin3R | refining reconstructions | |
-| Hi3D | mesh refinement | big-GPU tier only |
-| OmniSVG | text / image → SVG | Apache-2.0; built on Qwen2.5-VL |
+| Pixal3D | added | MIT; shares TRELLIS.2's environment. Textures use nvdiffrast: non-commercial |
+| Hunyuan3D 2.1 | added, shape only | 10 GB. Texturing needs 21 GB; TRELLIS.2 can paint the shape. Not licensed in the EU, the UK and South Korea |
+| PartPacker | PartCrafter instead | PartPacker's licence is non-commercial; PartCrafter is MIT and separates 2 to 16 parts |
+| SAM 3D Objects | its fallback instead | it needs 32 GB. *Which object* finds a thing by name (Grounding DINO + SAM 2.1) for every image → 3D engine |
+| HunyuanWorld 1.0 | its fallback instead | 360° picture → distances (MoGe-2) → hidden parts (LaMa) → splat and mesh, seen from the inside |
+| OmniSVG | added | 1.1 8B, Apache-2.0: Text → SVG and Image → SVG → redraw |
+| Hi3D | not added | v1.0 has a licence of its own; its top setting was validated on a 96 GB card, and its memory use on smaller ones is not documented |
+| Refin3R | not added | no public release was found |
 
-## Planned placement by tier
+### Still planned
 
-To be confirmed by a real run before an engine leaves Experimental:
+- Texturing for the shape-only engines without TRELLIS.2 (Hunyuan3D 2.1's painter on 24 GB cards).
+- Lip movement and camera paths in films; sound effects per shot with MMAudio.
+- Hands and faces in Video → Body motion.
+- Wan 2.2 14B, LTX-2.x and Qwen-Image in full precision, each enabled per tier after a real run.
+
+## 2.7.1 and 2.7.2 — Several pictures, and animated 3D models (released)
+
+- **2.7.1.** Pixal3D from up to four pictures; photos and drawings beside Text → CAD; pictures of things to show in a
+  video.
+- **2.7.2.** **Video → animated 3D model** with Meta's ActionMeshV2: a model made from the first frame (shape only, or
+  painted by TRELLIS.2) or your own, as an animated GLB or an animated Gaussian splat. *Which object* follows a named
+  subject with SAM 2.1's video model. **Text → animated 3D model**, and **Cut a subject out of a video**. Exhibits play
+  animated models. ActionMeshV2 is non-commercial, outputs included.
+
+### Still planned for animated models
+
+- **Streamed levels of detail for very large splats** (Gaussian-Splat-Lite's approach): 2.8, once it is clear how large
+  the scans to show are.
+- Animated splats in exhibits (the packager takes one splat for now).
+- Several subjects in one video, each its own model.
+- Rigging an ActionMeshV2 result with UniRig, so it can take other motions too.
+
+## Placement by tier
+
+An engine leaves "not yet tested" after a real run on that kind of PC:
 
 | Area | 16 GB (reference) | 24–32 GB | 48 GB+ |
 |---|---|---|---|
-| Text → CAD | Qwen2.5-Coder 7B / 14B Q4 | Qwen2.5-Coder 32B or Qwen3-Coder 30B-A3B | same, higher precision |
-| Image | FLUX.1-schnell, Qwen-Image INT4 | Qwen-Image FP8 | Qwen-Image bf16 |
-| Video | Wan 2.2 5B, HunyuanVideo 1.5 (offload) | Wan 2.2 14B FP8, LTX-2 | Wan 14B / HunyuanVideo bf16 |
-| 3D | TRELLIS.2 512/1024, TripoSG, TripoSplat | Hunyuan3D 2.1 with texture | SAM 3D Objects, Hi3D |
+| Text → CAD, writing | Gemma 4 12B Q4, Qwen3.6 35B-A3B Q4 (part of it in RAM) | Qwen3.6 35B-A3B on the GPU | same, higher precision |
+| Image | FLUX.2 klein 4B, Z-Image Turbo, Qwen-Image 4-bit | Qwen-Image FP8 | Qwen-Image bf16 |
+| Video | FastWan / Wan 2.2 5B, HunyuanVideo 1.5 480p | Wan 2.2 14B FP8, LTX-2.x | Wan 14B / HunyuanVideo bf16 |
+| Motion | Kimodo (text encoder in RAM), MediaPipe | Kimodo on the GPU, HY-Motion 1.0 | — |
+| Animated 3D | ActionMeshV2 (models wait in RAM until used) | ActionMeshV2 all on the GPU | — |
+| 3D | TRELLIS.2 512/1024, Pixal3D, TripoSG, TripoSplat, Hunyuan3D 2.1 shape, PartCrafter | Hunyuan3D 2.1 with texture | SAM 3D Objects, Hi3D |
 
 ## Infrastructure
 
